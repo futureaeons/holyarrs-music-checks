@@ -1,0 +1,54 @@
+{
+ "library_folders": [
+  {
+   "id": 1,
+   "path": "/data/movies",
+   "kind": "movie",
+   "label": "Films",
+   "default_pick_rules_id": null,
+   "free_space": 1,
+   "health": "ok",
+   "health_reason": "",
+   "copies_expected": false,
+   "new_title_tags": [],
+   "only_tagged_sources": false,
+   "new_title_audio": [],
+   "look_only": false,
+   "flat": false
+  },
+  {
+   "id": 3,
+   "path": "/data/music",
+   "kind": "music",
+   "label": "Music",
+   "default_pick_rules_id": null,
+   "free_space": 1,
+   "health": "ok",
+   "health_reason": "",
+   "copies_expected": false,
+   "new_title_tags": [],
+   "only_tagged_sources": false,
+   "new_title_audio": [],
+   "look_only": false,
+   "flat": false
+  },
+  {
+   "id": 4,
+   "path": "/data/test-music",
+   "kind": "music",
+   "label": "Test music",
+   "default_pick_rules_id": null,
+   "free_space": 1,
+   "health": "ok",
+   "health_reason": "",
+   "copies_expected": false,
+   "new_title_tags": [
+    "testing"
+   ],
+   "only_tagged_sources": true,
+   "new_title_audio": [],
+   "look_only": false,
+   "flat": false
+  }
+ ]
+}

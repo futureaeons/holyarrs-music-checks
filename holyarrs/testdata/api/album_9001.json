@@ -1,0 +1,153 @@
+{
+ "album": {
+  "id": 9001,
+  "mbid": "00000000-0000-4000-8000-000000009001",
+  "name": "Small Hours",
+  "type": "Album",
+  "secondary_types": [],
+  "release_date": "2025-05-02T00:00:00Z",
+  "included": true,
+  "keep_up_to_date": true,
+  "pressings": 3,
+  "pressing": "Small Hours",
+  "pressing_id": 19001,
+  "tracks": 3,
+  "in_library": 3,
+  "missing": 0,
+  "better_wanted": 0,
+  "not_out_yet": 0,
+  "state": "complete"
+ },
+ "title_id": 42,
+ "pressings": [
+  {
+   "id": 19001,
+   "mbid": "00000000-0000-4000-8000-000000019001",
+   "name": "Small Hours",
+   "status": "official",
+   "country": "GB",
+   "date": "2025-05-02",
+   "formats": [
+    "CD"
+   ],
+   "track_count": 3,
+   "chosen": true,
+   "chosen_by": "auto",
+   "tracks": [
+    {
+     "id": "00000000-0000-4000-8000-000019010001",
+     "recording_id": "00000000-0000-4000-8000-000000000501",
+     "disc": 1,
+     "number": 1,
+     "position": 1,
+     "name": "Morning Bell",
+     "length_ms": 212800
+    },
+    {
+     "id": "00000000-0000-4000-8000-000019010002",
+     "recording_id": "00000000-0000-4000-8000-000000000502",
+     "disc": 1,
+     "number": 2,
+     "position": 2,
+     "name": "Copper Wire",
+     "length_ms": 241533
+    },
+    {
+     "id": "00000000-0000-4000-8000-000019010003",
+     "recording_id": "00000000-0000-4000-8000-000000000503",
+     "disc": 1,
+     "number": 3,
+     "position": 3,
+     "name": "Small Hours",
+     "length_ms": 295426
+    }
+   ]
+  },
+  {
+   "id": 19002,
+   "mbid": "00000000-0000-4000-8000-000000019002",
+   "name": "Small Hours",
+   "status": "official",
+   "country": "XW",
+   "date": "2025-05-02",
+   "formats": [
+    "Digital Media"
+   ],
+   "track_count": 3,
+   "chosen": false,
+   "tracks": [
+    {
+     "id": "00000000-0000-4000-8000-000019020001",
+     "recording_id": "00000000-0000-4000-8000-000000000501",
+     "disc": 1,
+     "number": 1,
+     "position": 1,
+     "name": "Morning Bell",
+     "length_ms": 8000
+    },
+    {
+     "id": "00000000-0000-4000-8000-000019020002",
+     "recording_id": "00000000-0000-4000-8000-000000000502",
+     "disc": 1,
+     "number": 2,
+     "position": 2,
+     "name": "Copper Wire",
+     "length_ms": 8000
+    },
+    {
+     "id": "00000000-0000-4000-8000-000019020003",
+     "recording_id": "00000000-0000-4000-8000-000000000503",
+     "disc": 1,
+     "number": 3,
+     "position": 3,
+     "name": "Small Hours",
+     "length_ms": 8000
+    }
+   ]
+  },
+  {
+   "id": 19004,
+   "mbid": "00000000-0000-4000-8000-000000019004",
+   "name": "Small Hours",
+   "status": "official",
+   "country": "US",
+   "date": "2025",
+   "disambiguation": "2CD deluxe",
+   "formats": [
+    "CD",
+    "CD"
+   ],
+   "track_count": 3,
+   "chosen": false,
+   "tracks": [
+    {
+     "id": "00000000-0000-4000-8000-000019040001",
+     "recording_id": "00000000-0000-4000-8000-000000000501",
+     "disc": 1,
+     "number": 1,
+     "position": 1,
+     "name": "Morning Bell",
+     "length_ms": 8000
+    },
+    {
+     "id": "00000000-0000-4000-8000-000019040002",
+     "recording_id": "00000000-0000-4000-8000-000000000502",
+     "disc": 1,
+     "number": 2,
+     "position": 2,
+     "name": "Copper Wire",
+     "length_ms": 90000
+    },
+    {
+     "id": "00000000-0000-4000-8000-000019040003",
+     "recording_id": "00000000-0000-4000-8000-000000000503",
+     "disc": 1,
+     "number": 3,
+     "position": 3,
+     "name": "Small Hours",
+     "length_ms": 8000
+    }
+   ]
+  }
+ ]
+}

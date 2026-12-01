@@ -1,0 +1,29 @@
+{
+ "titles": [
+  {
+   "id": 7,
+   "kind": "movie",
+   "name": "A Film",
+   "artwork": [],
+   "slots": []
+  },
+  {
+   "id": 42,
+   "kind": "artist",
+   "name": "Lab Lanterns",
+   "artwork": []
+  },
+  {
+   "id": 40,
+   "kind": "artist",
+   "name": "Older Band",
+   "artwork": []
+  },
+  {
+   "id": 43,
+   "kind": "show",
+   "name": "A Show",
+   "artwork": []
+  }
+ ]
+}

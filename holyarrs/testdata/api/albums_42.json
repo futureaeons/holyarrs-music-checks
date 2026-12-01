@@ -1,0 +1,61 @@
+{
+ "albums": [
+  {
+   "id": 9003,
+   "mbid": "00000000-0000-4000-8000-000000009003",
+   "name": "Small Hours (live)",
+   "type": "Album",
+   "secondary_types": [],
+   "release_date": "2026-03-01T00:00:00Z",
+   "included": true,
+   "keep_up_to_date": true,
+   "pressings": 3,
+   "pressing": "Small Hours (live)",
+   "pressing_id": 19003,
+   "tracks": 9,
+   "in_library": 0,
+   "missing": 9,
+   "better_wanted": 0,
+   "not_out_yet": 0,
+   "state": "missing"
+  },
+  {
+   "id": 9001,
+   "mbid": "00000000-0000-4000-8000-000000009001",
+   "name": "Small Hours",
+   "type": "Album",
+   "secondary_types": [],
+   "release_date": "2025-05-02T00:00:00Z",
+   "included": true,
+   "keep_up_to_date": true,
+   "pressings": 3,
+   "pressing": "Small Hours",
+   "pressing_id": 19001,
+   "tracks": 3,
+   "in_library": 3,
+   "missing": 0,
+   "better_wanted": 0,
+   "not_out_yet": 0,
+   "state": "complete"
+  },
+  {
+   "id": 9002,
+   "mbid": "00000000-0000-4000-8000-000000009002",
+   "name": "First Light",
+   "type": "Album",
+   "secondary_types": [],
+   "release_date": "2021-01-15T00:00:00Z",
+   "included": true,
+   "keep_up_to_date": true,
+   "pressings": 3,
+   "pressing": "First Light",
+   "pressing_id": 19002,
+   "tracks": 2,
+   "in_library": 2,
+   "missing": 0,
+   "better_wanted": 0,
+   "not_out_yet": 0,
+   "state": "complete"
+  }
+ ]
+}

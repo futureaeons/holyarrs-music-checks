@@ -1,0 +1,65 @@
+# Music Checks
+
+A HolyArrs plugin that checks your music after it arrives. The checks only read your files. Its page offers buttons for the next steps (choose another pressing, turn a release down, search, rescan, re-check), and nothing happens until you press one. It never deletes or moves a file.
+
+## What it checks
+
+For each album HolyArrs imports, upgrades or finds in a Library folder, once its files have settled (about 2 minutes after the last one lands, so a by-hand import of 12 tracks is one check):
+
+1. **Files**: every file decodes from start to end. FLAC, MP3, Ogg Vorbis and WAV are fully decoded; Opus and M4A get a container check. Other formats (APE, WavPack, AIFF, WMA, DSF) are found and counted but not verified.
+2. **Track count and lengths**: the files match the pressing HolyArrs picked. This catches 30-second previews, missing or extra tracks and the wrong edition. When the lengths are off but every file plays and another pressing of the album fits them (a remaster, another country's edition), the album is unsure, not failed, and the reason names that pressing so you can choose it on the album page. The same goes when the files' MusicBrainz release tags name another pressing and the folder holds more of its files than HolyArrs linked. Two neighbouring tracks that are off by equal and opposite amounts (the split point between them moved, no audio missing) are unsure too.
+3. **Recordings** (optional, with AcoustID keys): the audio fingerprints match the recordings HolyArrs expects. Only for the fully decoded formats.
+
+Each album ends up **pass**, **fail** or **unsure**. Unsure means the plugin could not tell, for example when the files could not be found (the sweep looks again for those on its next pass) or when they fit, or are tagged as, another pressing. It also covers an import that left audio files from the download unplaced while some of the album's tracks still have no file, even when the files that were placed are fine. It is shown, never messaged.
+
+A slow **sweep** also checks the music you already have, newest artists first, during the sweep hours. Imports always go first. An album whose files have not changed since its last check is skipped. If a music folder can't be read at all (a network share dropping out), the check waits and runs again a few minutes later instead of giving a verdict.
+
+## What it tells you
+
+- **Failed imports** go to every Alert that has *Plugin messages* ticked. A batch waits 5 minutes after its first fail and then goes as one message, at most 15 messages an hour (HolyArrs allows 20).
+- **The sweep** sends one summary a day after its hours end, never a message per album.
+- **The Home widget** shows totals, where the sweep is, and the latest fails.
+- **The Music checks page** lists every unsure and failed album (unsure first) with the reason and numbered buttons for what to do next, in order:
+  - **Use pressing: …** when the files fit, or are tagged as, another pressing of the album. Then **Rescan the artist** so HolyArrs links the files to it.
+  - **Turn down the release** and **Search for another release (no grab)**, for other fails. They only appear when the album's Library folder isn't look-only, since HolyArrs can't replace files there. Turn down first looks up the release HolyArrs grabbed for the album and names it. Search finds releases but never grabs; you pick one on the album's page.
+  - **Rescan the artist** (HolyArrs looks at the folder again), then **Re-check** (the plugin checks the album again even if its files haven't changed).
+
+  Use pressing and Turn down ask for a second press. Each button calls HolyArrs through the page with the plugin's permission *and* your own, so someone without the right can't use it. The result shows under the buttons. Re-check works for 10 minutes after the page is opened, because the page's own address expires; open it again after that. A re-check's fail is shown on the page, not messaged.
+
+## Settings
+
+| Setting | Default | |
+|---|---|---|
+| AcoustID application key | — | Optional. Without it the recording check is skipped. |
+| AcoustID user key | — | From acoustid.org/api-key. AcoustID requires it from 1 January 2027. |
+| What to check | Files, lengths and AcoustID | Or *Files only*, *Files and track lengths*. |
+| Trust recording tags | off | A file tagged with the expected MusicBrainz recording passes without a lookup. |
+| Sweep: albums an hour | 30 | 0 turns the sweep off. |
+| Sweep hours | 01-07 | `start-end` in 24-hour time, such as `22-06`, or `all`. Server clock. |
+| Send messages | on | Off: widget and page only. |
+
+A setting it cannot read falls back to its default and is noted in the plugin's log. The log never shows the value.
+
+## Access
+
+- **Folders**: `music` (required, read only) and `more_music` (optional second Library folder, read only).
+- **Hosts**: `api.acoustid.org`, only when the AcoustID keys are set.
+- **Permissions**: `library.read` (albums, tracks, the artist's folder kind), `library.change` (the page's Rescan and Search buttons; it covers choosing a pressing), `downloads.releases.change` (the page's Turn down button), `alerts.webhooks.send` (messages), `pages.home-widget`, `pages.add`. The plugin itself only reads: the two `change` permissions are used only by buttons you press.
+- **Events**: `library.import`, `library.upgraded`, `library.adopted`.
+
+## Notes
+
+- State lives in the plugin's data folder and is saved after every step, so a stop at any moment loses nothing. A check that was cut short runs again on the next start, at most 3 times.
+- HolyArrs replays events it sent while the plugin was stopped. Anything older than its 1000-event window is picked up by the sweep, so with the sweep off a long outage can miss imports.
+- Hands-off imports that send no event are only seen by the sweep.
+
+## Building
+
+```sh
+go vet ./... && go test ./...
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -mod=readonly -o build/amd64/plugin .
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -mod=readonly -o build/arm64/plugin .
+CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -trimpath -mod=readonly -o build/armv7/plugin .
+```
+
+Licence: MIT.
