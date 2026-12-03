@@ -60,6 +60,15 @@ const (
 	ReasonRecheck = "recheck"
 )
 
+// TellAtOnce says whether a fail found for this reason is messaged as soon
+// as its batch is due. Only imports are: the owner just changed something.
+// Adopted and sweep fails go in the daily summary (an adopt after a rescan
+// can queue hundreds of albums), and a Re-check's result is on the page the
+// owner pressed it on.
+func TellAtOnce(reason string) bool {
+	return reason != ReasonSweep && reason != ReasonRecheck && reason != ReasonAdopted
+}
+
 // Job is one album (or, before it is resolved, one event's album) to check.
 type Job struct {
 	Key      string  `json:"key"`
@@ -197,6 +206,14 @@ func Open(dir string, now time.Time) (*Store, error) {
 	}
 	if s.d.Queue == nil {
 		s.d.Queue = []Job{}
+	}
+	for id, r := range s.d.Albums {
+		if r.Tell && !TellAtOnce(r.Reason) {
+			// Told by an older version (adopted fails were messaged before
+			// 0.12.0); the daily summary has them now.
+			r.Tell = false
+			s.d.Albums[id] = r
+		}
 	}
 	if s.d.Stage == "running" {
 		s.WasKilled = true

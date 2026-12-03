@@ -173,9 +173,9 @@ func TestManifestMatchesTheCode(t *testing.T) {
 
 // The real run() end to end: folders and settings from the environment, the
 // fake HolyArrs, golden files on disk, recorded events on stdin. It checks
-// both albums, messages the fail, puts up the widget and page, stops cleanly
-// on cancel, and a second start resumes from the saved state without
-// checking or messaging again.
+// both albums, sends the daily summary with the fail, puts up the widget and
+// page, stops cleanly on cancel, and a second start resumes from the saved
+// state without checking or messaging again.
 func TestRunEndToEnd(t *testing.T) {
 	music := t.TempDir()
 	copyGolden := func(src, dst string) {
@@ -242,7 +242,6 @@ func TestRunEndToEnd(t *testing.T) {
 		return d
 	}
 	const notify = "POST /api/v1/plugin-hooks/notify"
-	// First start: the batch never comes due, so the fail stays owed.
 	testSettle, testBatch = 20*time.Millisecond, time.Hour
 	defer func() { testSettle, testBatch = 0, 0 }()
 	// Recording on: every stdin line lands in events.jsonl unchanged.
@@ -253,7 +252,9 @@ func TestRunEndToEnd(t *testing.T) {
 	wait("two verdicts", func() bool { return len(readState().Albums) == 2 })
 	wait("the widget", func() bool { return f.Calls("PUT /api/v1/plugin-hooks/home-widget") > 0 })
 	d := readState()
-	if d.Albums[9001].Result != "pass" || d.Albums[9002].Result != "fail" || !d.Albums[9002].Tell {
+	// An adopt's fail is not messaged on its own (0.12.0): with the sweep
+	// off, the daily summary goes out at once and carries it.
+	if d.Albums[9001].Result != "pass" || d.Albums[9002].Result != "fail" || d.Albums[9002].Tell {
 		t.Fatalf("%+v", d.Albums)
 	}
 	if !strings.Contains(d.Albums[9002].Why, "02 - Noon.flac") {
@@ -261,6 +262,12 @@ func TestRunEndToEnd(t *testing.T) {
 	}
 	if f.Calls("PUT /api/v1/plugin-hooks/pages") != 1 {
 		t.Fatal("page not added")
+	}
+	wait("the summary", func() bool { return f.Calls(notify) == 1 && !readState().Summary.IsZero() })
+	var msg map[string]string
+	_ = json.Unmarshal(f.Body(notify), &msg)
+	if msg["subject"] != "Daily checks: 2 albums checked, 1 failed" || !strings.Contains(msg["text"], "Noon.flac") {
+		t.Fatalf("%v", msg)
 	}
 	cancel()
 	if err := <-done; err != nil {
@@ -275,8 +282,9 @@ func TestRunEndToEnd(t *testing.T) {
 	}
 
 	// Second start, same events again (HolyArrs replays from its cursor):
-	// nothing is checked twice, and the waiting fail is still owed.
+	// nothing is checked or messaged twice.
 	before := readState().Albums
+	testBatch = time.Millisecond
 	cancel, done = start(events)
 	wait("the widget again", func() bool { return f.Calls("PUT /api/v1/plugin-hooks/home-widget") > 1 })
 	time.Sleep(300 * time.Millisecond)
@@ -289,24 +297,6 @@ func TestRunEndToEnd(t *testing.T) {
 	if rec, _ := os.ReadFile(filepath.Join(data, recordFile)); !bytes.Equal(rec, events) {
 		t.Fatal("recorded with the marker gone")
 	}
-	if !after.Albums[9002].Tell || f.Calls(notify) != 0 {
-		t.Fatalf("outbox lost or sent early: tell %v, notify %d", after.Albums[9002].Tell, f.Calls(notify))
-	}
-	cancel()
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-
-	// Third start with a short batch: the owed fail goes out once.
-	testBatch = time.Millisecond
-	cancel, done = start(nil)
-	wait("the message", func() bool { return f.Calls(notify) == 1 && !readState().Albums[9002].Tell })
-	var msg map[string]string
-	_ = json.Unmarshal(f.Body(notify), &msg)
-	if msg["subject"] != "Failed check: Lab Lanterns – First Light" || !strings.Contains(msg["text"], "Noon.flac") {
-		t.Fatalf("%v", msg)
-	}
-	time.Sleep(200 * time.Millisecond)
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)

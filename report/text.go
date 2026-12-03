@@ -56,13 +56,18 @@ func batchSubject(ob []state.Album) string {
 	return fmt.Sprintf("%d albums failed checks (imported or found in the Library folder)", len(ob))
 }
 
-// SummaryMessage is the daily sweep message over the sweep verdicts since
-// the last one: counts first, then the fails, as many as fit.
+// SummaryMessage is the daily message over the sweep and adopt verdicts
+// since the last one: counts first, then the fails, as many as fit. A day
+// of sweep only keeps the "Library sweep" subject.
 func SummaryMessage(rows []state.Album, sw state.Sweep, since time.Time) (subject, text string) {
 	n := map[string]int{}
 	var fails []state.Album
+	adopted := 0
 	for _, a := range rows {
 		n[a.Result]++
+		if a.Reason == state.ReasonAdopted {
+			adopted++
+		}
 		if a.Result == "fail" {
 			fails = append(fails, a)
 		}
@@ -71,9 +76,15 @@ func SummaryMessage(rows []state.Album, sw state.Sweep, since time.Time) (subjec
 		return cmp.Or(b.CheckedAt.Compare(a.CheckedAt), cmp.Compare(a.ID, b.ID))
 	})
 	subject = fmt.Sprintf("Library sweep: %s checked, %d failed", albums(len(rows)), n["fail"])
+	if adopted > 0 {
+		subject = fmt.Sprintf("Daily checks: %s checked, %d failed", albums(len(rows)), n["fail"])
+	}
 	head := fmt.Sprintf("%d pass, %d fail, %d unsure", n["pass"], n["fail"], n["unsure"])
 	if n["unknown"] > 0 {
 		head += fmt.Sprintf(", %d not checkable", n["unknown"])
+	}
+	if adopted > 0 && adopted < len(rows) {
+		head += fmt.Sprintf(" (%d found in the Library folder, %d by the sweep)", adopted, len(rows)-adopted)
 	}
 	if len(sw.Artists) > 0 {
 		head += fmt.Sprintf(". Pass %d: artist %d of %d", sw.Pass, min(sw.ArtistPos+1, len(sw.Artists)), len(sw.Artists))

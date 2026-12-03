@@ -85,7 +85,7 @@ func (g *rig) finish(id int64, result, reason, why string) {
 	}
 	rec := state.AlbumRecord{ArtistID: 42, Artist: "Lab Lanterns", Name: fmt.Sprintf("Album %d", id), FilesKey: fmt.Sprint(id),
 		Result: result, Why: why, Reason: reason, CheckedAt: g.clk.Now(),
-		Tell: result == "fail" && reason != state.ReasonSweep}
+		Tell: result == "fail" && state.TellAtOnce(reason)}
 	if err := g.st.Finish(rec); err != nil {
 		g.t.Fatal(err)
 	}
@@ -496,8 +496,13 @@ func TestNoSecretsInLogsOrOutput(t *testing.T) {
 	if err := a.Intake(bytes.NewReader(b)); err != nil {
 		t.Fatal(err)
 	}
+	logged := func(s string) bool {
+		lmu.Lock()
+		defer lmu.Unlock()
+		return bytes.Contains(logs.Bytes(), []byte(s))
+	}
 	deadline := time.Now().Add(20 * time.Second)
-	for f.Calls(notifyKey) == 0 || len(f.Bodies(pagesPost)) == 0 {
+	for f.Calls(notifyKey) == 0 || len(f.Bodies(pagesPost)) == 0 || !logged("message sent") || len(st.Snapshot().Albums) < 2 {
 		if time.Now().After(deadline) {
 			t.Fatalf("no message or page: notify %d, albums %+v", f.Calls(notifyKey), st.Snapshot().Albums)
 		}

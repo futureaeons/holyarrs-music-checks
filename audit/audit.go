@@ -359,10 +359,10 @@ func (a *Auditor) checkJob(ctx context.Context, j state.Job) error {
 	}
 	rec := state.AlbumRecord{ArtistID: j.ArtistID, Artist: artist, Name: al.Summary.Name, FilesKey: key, Result: string(v.Result),
 		Why: why, Reason: j.Reason, CheckedAt: a.cfg.Now(),
-		// Imports that fail are messaged; sweep fails go in the daily
-		// summary, a Re-check's result is on the page the owner pressed it
-		// on, and unsure never alerts (PLAN §5 Tells).
-		Tell: v.Result == musiccheck.Fail && j.Reason != state.ReasonSweep && j.Reason != state.ReasonRecheck}
+		// Imports that fail are messaged; adopted and sweep fails go in the
+		// daily summary, a Re-check's result is on the page the owner
+		// pressed it on, and unsure never alerts (PLAN §5 Tells).
+		Tell: v.Result == musiccheck.Fail && state.TellAtOnce(j.Reason)}
 	var known bool
 	rec.Writable, known = a.folderKind(ctx, j.ArtistID)
 	rec.LookOnly = known && !rec.Writable

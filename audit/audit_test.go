@@ -595,8 +595,8 @@ func TestSweepPaceFromStart(t *testing.T) {
 	}
 }
 
-// Only a failed import goes in the outbox: unsure and pass never, and a
-// sweep fail waits for the daily summary (PLAN §5 Tells).
+// Only a failed import goes in the outbox: unsure and pass never, and an
+// adopt's or the sweep's fail waits for the daily summary (PLAN §5 Tells).
 func TestOnlyFailedImportsAreTold(t *testing.T) {
 	verdict := map[int64]musiccheck.Status{9001: musiccheck.Fail, 9002: musiccheck.Unsure}
 	r := newRig(t, Config{Check: func(ctx context.Context, t Target) (musiccheck.Verdict, error) {
@@ -612,8 +612,8 @@ func TestOnlyFailedImportsAreTold(t *testing.T) {
 		time.Sleep(2 * time.Millisecond)
 	}
 	d := r.st.Snapshot()
-	if a := d.Albums[9001]; !a.Tell || a.Artist != "Lab Lanterns" {
-		t.Fatalf("failed adopt not told: %+v", a)
+	if a := d.Albums[9001]; a.Result != "fail" || a.Tell || a.Artist != "Lab Lanterns" {
+		t.Fatalf("failed adopt in the outbox: %+v", a)
 	}
 	if d.Albums[9002].Tell {
 		t.Fatal("unsure was told")

@@ -4,7 +4,9 @@
 //   - Failed imports: one message per batch through the Alerts that take
 //     Plugin messages, at most PerHour an hour by our own saved count (the
 //     host allows 20 and forgets its count when it restarts).
-//   - The sweep: one summary message a day, never one per album.
+//   - The sweep and adopts (albums found in the Library folder, often
+//     hundreds after a rescan): one summary message a day, never one per
+//     album.
 //   - Unsure: never messaged; the widget and the page show it.
 //   - The Home widget (counts and the latest fails) and a findings page,
 //     both re-sent after every start because HolyArrs keeps them in memory.
@@ -34,6 +36,7 @@ const (
 	DefaultTick      = 30 * time.Second // the loop looks at the outbox this often
 	DefaultWidgetGap = 30 * time.Second // widget re-sent at most this often
 	summaryGap       = 23 * time.Hour   // "daily", with slack for the window edge
+	summaryHold      = 24 * time.Hour   // the longest a busy queue holds the summary
 	limitPause       = 10 * time.Minute // after a host 429
 	pageID           = "findings"
 	pageFile         = "index.html"
@@ -189,10 +192,11 @@ func (r *Reporter) imports(ctx context.Context, now time.Time) bool {
 	return true
 }
 
-// summary sends the daily sweep summary once the sweep window has closed,
-// when at least one sweep check finished since the last one.
+// summary sends the daily summary of the sweep's and the adopts' verdicts
+// once the sweep window has closed (any time of day with the sweep off),
+// when at least one such check finished since the last one.
 func (r *Reporter) summary(ctx context.Context, now time.Time) {
-	if !r.cfg.SweepOn || r.cfg.InSweepWindow(now) {
+	if r.cfg.SweepOn && r.cfg.InSweepWindow(now) {
 		return
 	}
 	d := r.st.Snapshot()
@@ -201,15 +205,31 @@ func (r *Reporter) summary(ctx context.Context, now time.Time) {
 	}
 	since := d.Summary
 	var rows []state.Album
+	var oldest time.Time
 	for id, a := range d.Albums {
-		if a.Reason == state.ReasonSweep && a.CheckedAt.After(since) && !a.GaveUp {
+		if (a.Reason == state.ReasonSweep || a.Reason == state.ReasonAdopted) && a.CheckedAt.After(since) && !a.GaveUp {
 			rows = append(rows, state.Album{ID: id, AlbumRecord: a})
+			if oldest.IsZero() || a.CheckedAt.Before(oldest) {
+				oldest = a.CheckedAt
+			}
 		}
 	}
-	if len(rows) == 0 || !r.st.MaySend(now, r.cfg.PerHour) {
+	if len(rows) == 0 {
 		return
 	}
-	subject, text := SummaryMessage(rows, d.Sweep, since)
+	if (len(d.Queue) > 0 || d.Current != nil) && now.Sub(oldest) < summaryHold {
+		// A rescan's adopts are still being checked: one message for the
+		// whole burst, unless it has run for a day.
+		return
+	}
+	if !r.st.MaySend(now, r.cfg.PerHour) {
+		return
+	}
+	sw := d.Sweep
+	if !r.cfg.SweepOn {
+		sw = state.Sweep{} // no progress line for a sweep that is off
+	}
+	subject, text := SummaryMessage(rows, sw, since)
 	r.send(ctx, now, subject, text, nil, true)
 }
 

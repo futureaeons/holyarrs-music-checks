@@ -17,7 +17,7 @@ A slow **sweep** also checks the music you already have, newest artists first, d
 ## What it tells you
 
 - **Failed imports** go to every Alert that has *Plugin messages* ticked. A batch waits 5 minutes after its first fail and then goes as one message, at most 15 messages an hour (HolyArrs allows 20).
-- **The sweep** sends one summary a day after its hours end, never a message per album.
+- **The sweep and albums found in a Library folder** (adopts: a rescan can find hundreds) go in one summary a day, never a message per album. It goes after the sweep's hours end, and waits while found albums are still being checked so a rescan's whole batch is in one message (a day at most).
 - **The Home widget** shows totals, where the sweep is, and the latest fails.
 - **The Music checks page** lists every unsure and failed album (unsure first) with the reason and numbered buttons for what to do next, in order:
   - **Use this pressing** when the files fit, or are tagged as, another pressing of the album. One press chooses it, rescans the artist so HolyArrs links the files to it, and asks for a re-check that waits until the files are linked (up to 15 minutes).
