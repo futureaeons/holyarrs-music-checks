@@ -186,7 +186,7 @@ func StepOf(a state.Album) string {
 		return StepPressing
 	case a.Result == "fail" && a.Writable:
 		return StepReplace
-	case a.Result == "fail":
+	case a.Result == "fail" && a.LookOnly:
 		return StepSource
 	}
 	return StepRescan

@@ -292,7 +292,7 @@ const scenarios = {
     p.reply(202, { job_ids: [1] });
     await flush();
     const t = p.st(1).textContent;
-    check(/turned down/.test(t) && /nothing is grabbed/.test(t) && b.disabled && b.classList.contains("done"), "ok " + t);
+    check(/turned down/.test(t) && /nothing is grabbed/.test(t) && /pressing/.test(t) && b.disabled && b.classList.contains("done"), "ok " + t);
   },
   async "turn down and search: turned down but the search is refused"() {
     const p = load();
@@ -309,6 +309,16 @@ const scenarios = {
     check(/turned down/.test(t) && /No Source to search/.test(t) && p.st(1).classList.contains("err"), "partial " + t);
     // Not offered again: pressing it would look up a release that is turned down now.
     check(b.disabled && b.classList.contains("done"), "turn down offered again");
+  },
+  async "turn down: already turned down, says so and isn't offered again"() {
+    const p = load();
+    const b = p.btn(1, "turndown");
+    p.click(b);
+    p.reply(200, { releases: [{ id: 5, state: "refused", name: "bad", reasons: [{ code: "match.album", effect: "fail", text: "x" }] }, { id: 7, state: "refused", name: "Lab.Lanterns-Small.Hours-WEB-FLAC", reasons: [{ code: "hard.turned_down", effect: "fail", text: "this Release was turned down for this Slot before" }] }], total: 2 });
+    await flush();
+    const t = p.st(1).textContent;
+    check(p.posted.length === 1 && /already turned down/.test(t) && /Lab\.Lanterns-Small\.Hours-WEB-FLAC/.test(t) && !/Lidarr/.test(t), "text " + t);
+    check(b.disabled && b.classList.contains("done") && !/^Confirm/.test(b.textContent), "offered again");
   },
   async "turn down: no grabbed release, nothing sent"() {
     const p = load();

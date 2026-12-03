@@ -74,9 +74,10 @@ func TestRecordKeepsWritableAndPressing(t *testing.T) {
 		title    []byte // nil: 404
 		swap     bool
 		writable bool
+		lookOnly bool // the folder was read and is look-only; false is "not known" when writable is false too
 	}{
 		{name: "writable", writable: true},
-		{name: "look-only", swap: true, title: []byte(`{"id":42,"kind":"artist","name":"Lab Lanterns","versions":[{"id":420,"main":true,"look_only":true}]}`)},
+		{name: "look-only", swap: true, lookOnly: true, title: []byte(`{"id":42,"kind":"artist","name":"Lab Lanterns","versions":[{"id":420,"main":true,"look_only":true}]}`)},
 		{name: "unreadable", swap: true},
 		{name: "no versions", swap: true, title: []byte(`{"id":42,"kind":"artist","name":"Lab Lanterns","versions":[]}`)},
 	} {
@@ -88,7 +89,7 @@ func TestRecordKeepsWritableAndPressing(t *testing.T) {
 			r.start()
 			r.feed("import_done.jsonl")
 			a := r.waitAlbum(9001, 10*time.Second)
-			if a.Result != "unsure" || a.Writable != tc.writable {
+			if a.Result != "unsure" || a.Writable != tc.writable || a.LookOnly != tc.lookOnly {
 				t.Fatalf("%+v", a)
 			}
 			if a.PressingID != 19002 || a.PressingLabel != "Small Hours (2025, XW, Digital Media, 3 tracks)" {

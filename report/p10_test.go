@@ -37,7 +37,8 @@ func TestRecommend(t *testing.T) {
 		{"pass", state.AlbumRecord{Result: "pass"}, nil, false},
 		{"unknown", state.AlbumRecord{Result: "unknown"}, nil, false},
 		{"fail, writable", state.AlbumRecord{Result: "fail", Writable: true, Why: "files: 1 of 3 damaged"}, []string{ActTurnDown, ActRescan, ActRecheck}, false},
-		{"fail, look-only", state.AlbumRecord{Result: "fail", Why: "files: 1 of 3 damaged"}, []string{ActRescan, ActRecheck}, true},
+		{"fail, look-only", state.AlbumRecord{Result: "fail", LookOnly: true, Why: "files: 1 of 3 damaged"}, []string{ActRescan, ActRecheck}, true},
+		{"fail, folder not known", state.AlbumRecord{Result: "fail", Why: "files: 1 of 3 damaged"}, []string{ActRescan, ActRecheck}, true},
 		{"unsure, other pressing", pressing, []string{ActPressing, ActRescan, ActRecheck}, false},
 		{"fail, other pressing, writable", func() state.AlbumRecord { r := pressing; r.Result, r.Writable = "fail", true; return r }(), []string{ActPressing, ActRescan, ActRecheck}, false},
 		{"unsure, not found", state.AlbumRecord{Result: "unsure", Why: "files: couldn't find the files"}, []string{ActRescan, ActRecheck}, false},
@@ -76,7 +77,7 @@ func pageData(now time.Time) state.Data {
 	return state.Data{
 		Albums: map[int64]state.AlbumRecord{
 			1: rec(state.AlbumRecord{Name: `<script>alert(1)</script>`, Result: "fail", Writable: true, Reason: state.ReasonImport, Why: `files: 1 of 3 files damaged, 01 - "x" <b>.flac: damaged frame after 4 s`}),
-			2: rec(state.AlbumRecord{Name: "Look Only", Result: "fail", Reason: state.ReasonSweep, Why: "shape: 1 of 9 tracks has the wrong length"}),
+			2: rec(state.AlbumRecord{Name: "Look Only", Result: "fail", LookOnly: true, Reason: state.ReasonSweep, Why: "shape: 1 of 9 tracks has the wrong length"}),
 			3: rec(state.AlbumRecord{Name: "Other Pressing", Result: "unsure", Reason: state.ReasonAdopted, PressingID: 19002, PressingLabel: `Small Hours (2025, XW, "Deluxe" <b>, 3 tracks)`, Why: "files fit another pressing: ..."}),
 			4: rec(state.AlbumRecord{Name: "Not Found", Result: "unsure", Reason: state.ReasonSweep, Why: "files: couldn't find the files"}),
 			5: rec(state.AlbumRecord{Name: "Fine", Result: "pass", Reason: state.ReasonSweep}),
@@ -227,5 +228,33 @@ func TestPageQuickFixesFirst(t *testing.T) {
 	}
 	if !slices.IsSorted(at) || at[0] < 0 {
 		t.Fatalf("order: %v", at)
+	}
+}
+
+// The page names what it knows about the folder: a result recorded before
+// the folder was read (or when it couldn't be) isn't called look-only.
+func TestFolderWords(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		rec          state.AlbumRecord
+		note, advice string // substrings
+	}{
+		{"writable", state.AlbumRecord{Result: "fail", Writable: true}, "", ""},
+		{"look-only", state.AlbumRecord{Result: "fail", LookOnly: true}, "look-only folder", "look-only folder"},
+		{"not known", state.AlbumRecord{Result: "fail"}, "folder not checked yet", "Re-check to find out"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := state.Album{ID: 1, AlbumRecord: tc.rec}
+			if got := folderNote(a); got != tc.note {
+				t.Fatalf("note %q want %q", got, tc.note)
+			}
+			adv := Advice(a)
+			if (tc.advice == "") != (adv == "") || !strings.Contains(adv, tc.advice) {
+				t.Fatalf("advice %q want it to hold %q", adv, tc.advice)
+			}
+			if tc.name == "not known" && strings.Contains(adv, "look-only") {
+				t.Fatalf("not known called look-only: %q", adv)
+			}
+		})
 	}
 }

@@ -109,6 +109,11 @@ type AlbumRecord struct {
 	// may replace the files (the page offers Search and Turn down). False
 	// also when it could not be read.
 	Writable bool `json:"writable,omitempty"`
+	// LookOnly: the folder was read and is look-only, so HolyArrs may not
+	// replace the files. Neither Writable nor LookOnly: not known (a result
+	// recorded before 0.10.0, or the folder could not be read), which the
+	// page must not call look-only.
+	LookOnly bool `json:"look_only,omitempty"`
 	// PressingID and PressingLabel: the other pressing the files fit or are
 	// tagged as (the page offers to choose it).
 	PressingID    int64  `json:"pressing_id,omitempty"`

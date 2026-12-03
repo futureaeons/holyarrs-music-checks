@@ -282,8 +282,8 @@ func row(b *bytes.Buffer, a state.Album, pending string) {
 		b.WriteString(`</dl>`)
 	}
 	meta := []string{reasonLabel(a.Reason), "checked " + a.CheckedAt.Format("2 Jan 15:04")}
-	if !a.Writable {
-		meta = append(meta, "look-only folder")
+	if n := folderNote(a); n != "" {
+		meta = append(meta, n)
 	}
 	fmt.Fprintf(b, `<p class="meta">%s</p></div>`, html.EscapeString(strings.Join(meta, " · ")))
 	b.WriteString(actionsCell(a, pending))

@@ -71,7 +71,22 @@ func Advice(a state.Album) string {
 	if a.Result != "fail" || a.PressingID > 0 || a.Writable {
 		return ""
 	}
-	return "HolyArrs can't replace these files (look-only folder, or not known yet): fix them where they come from, then Rescan and Re-check."
+	if !a.LookOnly {
+		return "The folder wasn't checked when this result was recorded: Re-check to find out whether HolyArrs can replace these files."
+	}
+	return "HolyArrs can't replace these files (look-only folder): fix them where they come from, then Rescan and Re-check."
+}
+
+// folderNote is what the card's meta line says about the folder: nothing
+// when HolyArrs may replace the files.
+func folderNote(a state.Album) string {
+	switch {
+	case a.Writable:
+		return ""
+	case a.LookOnly:
+		return "look-only folder"
+	}
+	return "folder not checked yet"
 }
 
 // The page files that ask for a Re-check: recheck/<album id>.svg, and

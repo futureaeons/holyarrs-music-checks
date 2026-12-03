@@ -122,8 +122,8 @@ type Auditor struct {
 
 // writableAt is whether an artist's folder could be written, as read at.
 type writableAt struct {
-	ok bool
-	at time.Time
+	ok, known bool
+	at        time.Time
 }
 
 // writableFor is how long an artist's look-only answer is kept.
@@ -362,8 +362,10 @@ func (a *Auditor) checkJob(ctx context.Context, j state.Job) error {
 		// Imports that fail are messaged; sweep fails go in the daily
 		// summary, a Re-check's result is on the page the owner pressed it
 		// on, and unsure never alerts (PLAN §5 Tells).
-		Tell:     v.Result == musiccheck.Fail && j.Reason != state.ReasonSweep && j.Reason != state.ReasonRecheck,
-		Writable: a.isWritable(ctx, j.ArtistID)}
+		Tell: v.Result == musiccheck.Fail && j.Reason != state.ReasonSweep && j.Reason != state.ReasonRecheck}
+	var known bool
+	rec.Writable, known = a.folderKind(ctx, j.ArtistID)
+	rec.LookOnly = known && !rec.Writable
 	if p := v.OtherPressing; p != nil && p.ID > 0 {
 		rec.PressingID, rec.PressingLabel = p.ID, p.Label
 	}
@@ -428,30 +430,32 @@ func (a *Auditor) loadAlbum(ctx context.Context, artistID, albumID int64) (holya
 	return holyarrs.Album{}, fmt.Errorf("album %d: %w", albumID, holyarrs.ErrNotFound)
 }
 
-// isWritable says whether HolyArrs may replace the artist's files (its
-// folder isn't look-only), for the findings page's Search and Turn down.
-// Any failure to read it is false: the buttons stay hidden, the verdict
-// is never held up.
-func (a *Auditor) isWritable(ctx context.Context, artistID int64) bool {
+// folderKind says whether HolyArrs may replace the artist's files (its
+// folder isn't look-only) and whether that is known at all, for the
+// findings page's Search and Turn down. Any failure to read it (or a title
+// with no folder yet) is "not known": the buttons stay hidden, the page
+// doesn't claim look-only, and the verdict is never held up.
+func (a *Auditor) folderKind(ctx context.Context, artistID int64) (writable, known bool) {
 	if a.c == nil {
-		return false
+		return false, false
 	}
 	now := a.cfg.Now()
 	a.mu.Lock()
 	w, ok := a.writable[artistID]
 	a.mu.Unlock()
 	if ok && now.Sub(w.at) < writableFor {
-		return w.ok
+		return w.ok, w.known
 	}
 	t, err := a.c.Title(ctx, artistID)
 	if err != nil {
 		a.log.Debug("could not read the artist's folder kind; page actions that write stay hidden", "artist_id", artistID, "err", err)
-		return false
+		return false, false
 	}
+	writable, known = t.Writable(), len(t.Versions) > 0
 	a.mu.Lock()
-	a.writable[artistID] = writableAt{t.Writable(), now}
+	a.writable[artistID] = writableAt{writable, known, now}
 	a.mu.Unlock()
-	return t.Writable()
+	return writable, known
 }
 
 // artistName finds an artist's name (the sweep's jobs carry only ids).

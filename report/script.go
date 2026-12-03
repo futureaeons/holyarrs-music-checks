@@ -147,7 +147,7 @@ var run = {
       return call("POST", "/api/v1/titles/" + d.artist + "/search", {choose: false, album_id: Number(d.album)}).then(function (r) {
         // The release is turned down either way: don't offer it again.
         if (!good(r)) return {ok: false, done: true, text: "release turned down, but the search failed: " + problem(r) + ". Search on the album's page in HolyArrs"};
-        return result(true, "release turned down; search queued, nothing is grabbed. Pick a release on the album's page in HolyArrs");
+        return result(true, "release turned down; search queued, nothing is grabbed. Pick a release on the album's page in HolyArrs, or choose the pressing the files fit if none suits");
       });
     });
   }
@@ -163,7 +163,16 @@ function grabbed(d) {
     list.forEach(function (x) {
       if (x && x.state === "chosen" && typeof x.id === "number" && (!best || x.id > best.id)) best = x;
     });
-    if (!best) return result(false, "HolyArrs has no grabbed release for this album (it may have come from Lidarr or a by-hand import)");
+    if (!best) {
+      // Turned down already (by this button or by hand): the album's latest
+      // search flags the same release as turned down before.
+      var down = null;
+      list.forEach(function (x) {
+        if (x && Array.isArray(x.reasons) && x.reasons.some(function (q) { return q && q.code === "hard.turned_down"; })) down = x;
+      });
+      if (down) return {ok: false, done: true, text: "HolyArrs already turned down " + String(down.name || "release " + down.id) + " and grabbed nothing since. Pick a release on the album's page in HolyArrs, or choose the pressing the files fit"};
+      return result(false, "HolyArrs has no grabbed release for this album (it may have come from Lidarr or a by-hand import)");
+    }
     return {ok: true, id: best.id, name: String(best.name || "release " + best.id)};
   });
 }
@@ -281,8 +290,12 @@ document.addEventListener("click", function (e) {
     if (act !== "turndown") { arm(b, st, "Confirm: " + b.textContent); return; }
     busy(b, st, "looking up the release HolyArrs grabbed");
     grabbed(d).then(function (x) {
+      if (!x.ok) {
+        show(st, x);
+        if (x.done) b.classList.add("done"); else b.disabled = false;
+        return;
+      }
       b.disabled = false;
-      if (!x.ok) { show(st, x); return; }
       b.dataset.release = String(x.id);
       arm(b, st, "Confirm: turn down " + x.name);
     });
