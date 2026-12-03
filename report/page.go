@@ -27,9 +27,6 @@ func albumLink(a state.Album) string {
 	return fmt.Sprintf("/library/%d/albums/%d", a.ArtistID, a.ID)
 }
 
-// widgetLatest is how many of the latest findings the widget lists.
-const widgetLatest = 6
-
 // findings is every fail and unsure album (give-ups left out), with the
 // counts of every result.
 func findings(d state.Data) (out []state.Album, n map[string]int) {
@@ -77,22 +74,23 @@ func problemCounts(fs []state.Album) map[string]int {
 	return c
 }
 
-// Widget is the Home card: what needs a look (opens the findings page),
-// the quick fixes, the commonest problems, the sweep's place, then the
-// latest findings, each opening its album.
+// Widget is the Home card: headline numbers only, both rows opening the
+// findings page (the page has the detail; a long card crowded Home).
+// sweepOn is kept for the caller; the sweep's place is on the page.
 func Widget(d state.Data, sweepOn bool) holyarrs.Card {
+	_ = sweepOn
 	fs, n := findings(d)
 	total := n["pass"] + n["fail"] + n["unsure"] + n["unknown"]
-	var rows []holyarrs.CardRow
 	if len(fs) == 0 {
-		rows = append(rows, holyarrs.CardRow{Text: fmt.Sprintf("All %s checked look right", albums(total)), Link: pageLink})
-	} else {
-		rows = append(rows, holyarrs.CardRow{
-			Text: fmt.Sprintf("%s to look at: %d unsure, %d failed", albums(len(fs)), n["unsure"], n["fail"]),
-			Sub:  fmt.Sprintf("%s albums checked, %s pass. Open the Music checks page to filter and fix them.", num(total), num(n["pass"])),
-			Link: pageLink,
-		})
+		return holyarrs.Card{Title: "Music checks", Rows: []holyarrs.CardRow{{
+			Text: fmt.Sprintf("All %s checked look right", albums(total)), Link: pageLink,
+		}}}
 	}
+	rows := []holyarrs.CardRow{{
+		Text: fmt.Sprintf("%s to look at: %s unsure, %s failed", num(len(fs)), num(n["unsure"]), num(n["fail"])),
+		Sub:  fmt.Sprintf("%s checked, %s pass", albums(total), num(n["pass"])),
+		Link: pageLink,
+	}}
 	q := 0
 	for _, a := range fs {
 		if StepOf(a) == StepPressing {
@@ -101,69 +99,12 @@ func Widget(d state.Data, sweepOn bool) holyarrs.Card {
 	}
 	if q > 0 {
 		rows = append(rows, holyarrs.CardRow{
-			Text: fmt.Sprintf("%d quick %s: the files fit another pressing", q, plural(q, "fix", "fixes")),
-			Sub:  "One press each: Use pressing on the Music checks page",
+			Text: fmt.Sprintf("%s quick %s", num(q), plural(q, "fix", "fixes")),
+			Sub:  "The files fit another pressing: one press each",
 			Link: pageLink,
 		})
 	}
-	pc := problemCounts(fs)
-	var top []string
-	for _, p := range sortedProblems(pc) {
-		if p.ID == "pressing" {
-			continue
-		}
-		top = append(top, fmt.Sprintf("%s %d", p.Label, pc[p.ID]))
-	}
-	if len(top) > 0 {
-		rows = append(rows, holyarrs.CardRow{Text: clip(strings.Join(top[:min(len(top), 4)], " · "), 200), Sub: "Problems found, commonest first", Link: pageLink})
-	}
-	switch sw := d.Sweep; {
-	case !sweepOn:
-		rows = append(rows, holyarrs.CardRow{Text: "Library sweep off"})
-	case sw.Pass == 0:
-		rows = append(rows, holyarrs.CardRow{Text: "Library sweep not started yet"})
-	case sw.ArtistPos >= len(sw.Artists):
-		rows = append(rows, holyarrs.CardRow{Text: fmt.Sprintf("Library sweep pass %d done", sw.Pass)})
-	default:
-		rows = append(rows, holyarrs.CardRow{Text: fmt.Sprintf("Library sweep pass %d: artist %d of %d", sw.Pass, sw.ArtistPos+1, len(sw.Artists))})
-	}
-	slices.SortFunc(fs, newestFirst)
-	for _, a := range fs[:min(len(fs), widgetLatest)] {
-		rows = append(rows, holyarrs.CardRow{
-			Text:    clip(albumName(a), 200),
-			Sub:     clip(plain(resultWord(a.Result)+" · "+shortWhy(a)), 200),
-			TitleID: a.ArtistID,
-			Link:    albumLink(a),
-		})
-	}
 	return holyarrs.Card{Title: "Music checks", Rows: rows}
-}
-
-// sortedProblems is the problems found, commonest first (ties in Problems
-// order).
-func sortedProblems(pc map[string]int) []Problem {
-	var out []Problem
-	for _, p := range Problems {
-		if pc[p.ID] > 0 {
-			out = append(out, p)
-		}
-	}
-	slices.SortStableFunc(out, func(a, b Problem) int { return cmp.Compare(pc[b.ID], pc[a.ID]) })
-	return out
-}
-
-// shortWhy is a finding's first part, with its label: what the widget
-// shows under the album.
-func shortWhy(a state.Album) string {
-	parts := splitWhy(a.Why)
-	if len(parts) == 0 {
-		return why(a)
-	}
-	p := parts[0]
-	if slices.Contains(p.Tags, "pressing") {
-		return p.Label + ": " + p.Text
-	}
-	return p.Text
 }
 
 func resultWord(r string) string {

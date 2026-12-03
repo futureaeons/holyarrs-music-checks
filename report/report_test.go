@@ -362,24 +362,9 @@ func TestWidget(t *testing.T) {
 		t.Fatal(err)
 	}
 	cardRules(t, c)
-	want := []string{"20 albums to look at: 10 unsure, 10 failed", "Other 20", "Library sweep not started yet"}
-	if len(c.Rows) != len(want)+widgetLatest {
-		t.Fatalf("%d rows: %+v", len(c.Rows), c.Rows)
-	}
-	for i, w := range want {
-		if c.Rows[i].Text != w {
-			t.Fatalf("row %d: %+v", i, c.Rows[i])
-		}
-	}
-	if c.Rows[0].Link != "/plugins/music-checks/findings" || c.Rows[0].Sub != "30 albums checked, 10 pass. Open the Music checks page to filter and fix them." {
-		t.Fatalf("head row %+v", c.Rows[0])
-	}
-	// Latest findings, newest first, each opening its album.
-	if r := c.Rows[3]; r.Text != "Lab Lanterns – Album 9429" || r.TitleID != 42 || r.Link != "/library/42/albums/9429" || !strings.HasPrefix(r.Sub, "Unsure · ") {
-		t.Fatalf("newest finding first: %+v", r)
-	}
-	if r := c.Rows[4]; r.Text != "Lab Lanterns – Album 9427" || !strings.HasPrefix(r.Sub, "Failed · ") {
-		t.Fatalf("then the next: %+v", r)
+	// Headline numbers only, both rows opening the page.
+	if len(c.Rows) != 1 || c.Rows[0].Text != "20 to look at: 10 unsure, 10 failed" || c.Rows[0].Sub != "30 albums checked, 10 pass" || c.Rows[0].Link != "/plugins/music-checks/findings" || c.Rows[0].TitleID != 0 {
+		t.Fatalf("%+v", c.Rows)
 	}
 	// Not re-sent until something changes, and then not more than every gap.
 	g.r.Step(context.Background())

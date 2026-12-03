@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/futureaeons/holyarrs-music-checks/audit/state"
+	"github.com/futureaeons/holyarrs-music-checks/holyarrs"
 )
 
 // Why lines in the shapes audit.Why writes (synthetic names), and the
@@ -133,5 +134,31 @@ func TestNum(t *testing.T) {
 		if got := num(n); got != want {
 			t.Fatalf("%d: %q", n, got)
 		}
+	}
+}
+
+// The widget is headline numbers only: the quick-fix row comes when a
+// finding fits another pressing; all clear is one row. Nothing names an
+// album or opens one (the page does that).
+func TestWidgetHeadlines(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	d := state.Data{Albums: map[int64]state.AlbumRecord{}}
+	for i := int64(1); i <= 1200; i++ {
+		d.Albums[i] = state.AlbumRecord{Result: "pass", CheckedAt: now}
+	}
+	d.Albums[2001] = state.AlbumRecord{ArtistID: 5, Result: "unsure", PressingID: 9, Why: "files fit another pressing: P", CheckedAt: now}
+	d.Albums[2002] = state.AlbumRecord{ArtistID: 5, Result: "fail", Why: "shape: 1 of 9 tracks has the wrong length", CheckedAt: now}
+	c := Widget(d, true)
+	want := []holyarrs.CardRow{
+		{Text: "2 to look at: 1 unsure, 1 failed", Sub: "1,202 albums checked, 1,200 pass", Link: pageLink},
+		{Text: "1 quick fix", Sub: "The files fit another pressing: one press each", Link: pageLink},
+	}
+	if !slices.Equal(c.Rows, want) {
+		t.Fatalf("%+v", c.Rows)
+	}
+	delete(d.Albums, 2001)
+	delete(d.Albums, 2002)
+	if c := Widget(d, false); len(c.Rows) != 1 || c.Rows[0].Text != "All 1,200 albums checked look right" {
+		t.Fatalf("%+v", c.Rows)
 	}
 }
