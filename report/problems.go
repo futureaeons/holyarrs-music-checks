@@ -165,17 +165,17 @@ func ProblemsOf(a state.Album) []string {
 // Next steps: what fixes a finding, one per finding (the page's second
 // filter row).
 const (
-	StepPressing = "pressing" // Use pressing, then Rescan
-	StepReplace  = "replace"  // Turn down, then Search
+	StepPressing = "pressing" // Use this pressing (rescans and re-checks)
+	StepReplace  = "replace"  // Turn down and search
 	StepSource   = "source"   // HolyArrs can't replace them: fix them where they come from
 	StepRescan   = "rescan"   // Rescan and Re-check
 )
 
 // Steps are the next-step filters in page order.
 var Steps = []Problem{
-	{StepPressing, "Use another pressing", "One press: choose the pressing the files fit, then Rescan."},
-	{StepReplace, "Replace the release", "HolyArrs may replace these files: turn the release down, then search."},
-	{StepRescan, "Rescan and re-check", "HolyArrs looks at the folder again, then the plugin checks it again."},
+	{StepPressing, "Use another pressing", "One press: choose the pressing the files fit; HolyArrs rescans and the plugin re-checks."},
+	{StepReplace, "Replace the release", "One press: turn the release down and search for another (nothing is grabbed)."},
+	{StepRescan, "Rescan and re-check", "HolyArrs looks at the folder again, then the plugin checks it once the files are linked."},
 	{StepSource, "Fix at the source", "Look-only folder: HolyArrs can't replace these files."},
 }
 

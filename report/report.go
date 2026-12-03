@@ -62,7 +62,8 @@ type Config struct {
 
 	// Recheck queues a forced check of an album (the page's Re-check
 	// button); nil turns the button's file request off.
-	Recheck func(albumID int64) (bool, error)
+	// afterRescan: the page queued a rescan just before (wait for links).
+	Recheck func(albumID int64, afterRescan bool) (bool, error)
 
 	Now func() time.Time
 	Log *slog.Logger
@@ -317,9 +318,10 @@ func (r *Reporter) pageAnswer(j holyarrs.HookJob) holyarrs.FileAnswer {
 	if err != nil {
 		return holyarrs.FileAnswer{Status: 404}
 	}
-	if id := recheckID(p); id > 0 && r.cfg.Recheck != nil {
-		// The page's Re-check button: queue a forced check, answer an image.
-		ok, err := r.cfg.Recheck(id)
+	if id, after := recheckFile(p); id > 0 && r.cfg.Recheck != nil {
+		// The page's Re-check (alone or after a rescan): queue a forced
+		// check, answer an image.
+		ok, err := r.cfg.Recheck(id, after)
 		if err != nil {
 			r.log.Error("could not queue a re-check", "album_id", id, "err", err)
 		}

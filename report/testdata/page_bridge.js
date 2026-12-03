@@ -170,42 +170,35 @@ function check(cond, msg) { if (!cond) failures.push(current + ": " + msg); }
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 const scenarios = {
-  async "rescan: POST, job id shown, row marked"() {
+  async "rescan and re-check: POST, then the held re-check, job id shown, row marked"() {
     const p = load();
     const b = p.btn(1, "rescan");
+    check(b.textContent === "Rescan and re-check", "label " + b.textContent);
     p.click(b);
     check(p.posted.length === 1, "one call");
     const m = p.posted[0];
     check(m.method === "POST" && m.path === "/api/v1/titles/42/rescan" && !("body" in m), "call " + JSON.stringify(m));
     check(typeof m.id === "string", "id is a string");
-    check(b.disabled, "busy button disabled");
+    check(b.disabled && /rescan/.test(p.st(1).textContent), "busy " + p.st(1).textContent);
+    check(p.images.length === 0, "re-check before the rescan was queued");
     p.reply(202, { job_id: 7 });
     await flush();
-    check(/job 7/.test(p.st(1).textContent), "status " + p.st(1).textContent);
+    check(p.images.length === 1 && /^rescanned\/1\.svg\?/.test(p.images[0].src), "image " + (p.images[0] && p.images[0].src));
+    p.images[0].onerror(); // CORP: a queued one looks like an error too
+    await flush();
+    check(/job 7/.test(p.st(1).textContent) && /re-check/.test(p.st(1).textContent), "status " + p.st(1).textContent);
     check(b.disabled && b.classList.contains("done") && p.row(1).classList.contains("actioned"), "done marks");
   },
-  async "search: choose false + album id, 409 and 429 shown, button back"() {
+  async "rescan and re-check: a refused rescan sends no re-check, button back"() {
     const p = load();
-    const b = p.btn(1, "search");
-    p.click(b);
-    p.click(b); // busy: ignored
-    check(p.posted.length === 1, "busy button posted twice");
-    const m = p.posted[0];
-    check(m.method === "POST" && m.path === "/api/v1/titles/42/search" && same(m.body, { choose: false, album_id: 1 }), "call " + JSON.stringify(m));
-    p.reply(409, { error: "No Source to search. Add one or turn one on in Settings > Sources." });
-    await flush();
-    check(p.st(1).textContent === "No Source to search. Add one or turn one on in Settings > Sources.", "409 text " + p.st(1).textContent);
-    check(p.st(1).classList.contains("err") && !b.disabled, "error state");
+    const b = p.btn(1, "rescan");
     p.click(b);
     p.reply(429, null);
     await flush();
-    check(/busy/.test(p.st(1).textContent), "429 text " + p.st(1).textContent);
-    p.click(b);
-    p.reply(202, { job_ids: [1] });
-    await flush();
-    check(/nothing is grabbed/.test(p.st(1).textContent) && b.disabled, "ok text " + p.st(1).textContent);
+    check(/busy/.test(p.st(1).textContent) && p.st(1).classList.contains("err") && !b.disabled, "429 " + p.st(1).textContent);
+    check(p.images.length === 0, "re-check after a refused rescan");
   },
-  async "pressing: two presses, confirm expires, 403 shown, then PUT ok"() {
+  async "pressing: one confirmed press chooses it, rescans, re-checks"() {
     const p = load();
     const b = p.btn(3, "pressing");
     const label = b.textContent;
@@ -225,16 +218,54 @@ const scenarios = {
     check(b.textContent === label, "label back while working");
     p.reply(403, null);
     await flush();
-    check(/not allowed/.test(p.st(3).textContent) && !b.disabled, "403 " + p.st(3).textContent);
+    check(/not allowed/.test(p.st(3).textContent) && !b.disabled && p.posted.length === 1, "403 " + p.st(3).textContent);
     p.click(b);
     p.click(b);
     p.reply(200, { id: 3 });
     await flush();
-    check(/pressing chosen/.test(p.st(3).textContent) && b.disabled, "ok " + p.st(3).textContent);
+    check(p.posted.length === 3, "no rescan after the pressing: " + p.posted.length);
+    const r = p.posted[2];
+    check(r.method === "POST" && r.path === "/api/v1/titles/42/rescan", "rescan " + JSON.stringify(r));
+    check(/rescan/.test(p.st(3).textContent) && b.disabled, "between " + p.st(3).textContent);
+    p.reply(202, { job_id: 9 });
+    await flush();
+    check(p.images.length === 1 && /^rescanned\/3\.svg\?/.test(p.images[0].src), "image " + (p.images[0] && p.images[0].src));
+    p.images[0].onload();
+    await flush();
+    const t = p.st(3).textContent;
+    check(/pressing chosen/.test(t) && /job 9/.test(t) && /re-check/.test(t) && !p.st(3).classList.contains("err"), "ok " + t);
+    check(b.disabled && b.classList.contains("done") && p.row(3).classList.contains("actioned"), "done marks");
   },
-  async "turn down: looks up the grabbed release, confirm names it, POST with reason"() {
+  async "pressing: chosen but the rescan fails, says what to press"() {
+    const p = load();
+    const b = p.btn(3, "pressing");
+    p.click(b);
+    p.click(b);
+    p.reply(200, { id: 3 });
+    await flush();
+    p.reply(500, { error: "boom" });
+    await flush();
+    const t = p.st(3).textContent;
+    check(/pressing chosen/.test(t) && /boom/.test(t) && /Rescan and re-check/.test(t) && p.st(3).classList.contains("err"), "partial " + t);
+    check(p.images.length === 0 && !b.disabled, "state");
+  },
+  async "pressing: on a page over 10 minutes old the re-check is left to a fresh page"() {
+    const p = load();
+    p.advance(10 * 60 * 1000);
+    const b = p.btn(3, "pressing");
+    p.click(b);
+    p.click(b);
+    p.reply(200, { id: 3 });
+    await flush();
+    p.reply(202, { job_id: 9 });
+    await flush();
+    const t = p.st(3).textContent;
+    check(p.images.length === 0 && /pressing chosen/.test(t) && /open (it|this page) again/.test(t), "stale " + t);
+  },
+  async "turn down and search: looks up the grabbed release, confirm names it, turn down, then search (no grab)"() {
     const p = load();
     const b = p.btn(1, "turndown");
+    check(b.textContent === "Turn down and search", "label " + b.textContent);
     p.click(b);
     const g = p.posted[0];
     check(g && g.method === "GET" && g.path === "/api/v1/titles/42/releases?album_id=1" && !("body" in g), "lookup " + JSON.stringify(g));
@@ -248,7 +279,28 @@ const scenarios = {
     check(m && m.body && m.body.reason === 'Music Checks: files: 1 of 3 files damaged, 01 - "x" <b>.flac: damaged frame after 4 s', "reason " + JSON.stringify(m && m.body));
     p.reply(200, { id: 8, state: "turned_down" });
     await flush();
-    check(/turned down/.test(p.st(1).textContent) && b.disabled, "ok " + p.st(1).textContent);
+    const s2 = p.posted[2];
+    check(s2 && s2.method === "POST" && s2.path === "/api/v1/titles/42/search" && same(s2.body, { choose: false, album_id: 1 }), "search " + JSON.stringify(s2));
+    p.reply(202, { job_ids: [1] });
+    await flush();
+    const t = p.st(1).textContent;
+    check(/turned down/.test(t) && /nothing is grabbed/.test(t) && b.disabled && b.classList.contains("done"), "ok " + t);
+  },
+  async "turn down and search: turned down but the search is refused"() {
+    const p = load();
+    const b = p.btn(1, "turndown");
+    p.click(b);
+    p.reply(200, { releases: [{ id: 8, state: "chosen", name: "rel" }], total: 1 });
+    await flush();
+    p.click(b);
+    p.reply(200, { id: 8, state: "turned_down" });
+    await flush();
+    p.reply(409, { error: "No Source to search. Add one or turn one on in Settings > Sources." });
+    await flush();
+    const t = p.st(1).textContent;
+    check(/turned down/.test(t) && /No Source to search/.test(t) && p.st(1).classList.contains("err"), "partial " + t);
+    // Not offered again: pressing it would look up a release that is turned down now.
+    check(b.disabled && b.classList.contains("done"), "turn down offered again");
   },
   async "turn down: no grabbed release, nothing sent"() {
     const p = load();

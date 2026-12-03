@@ -1,6 +1,6 @@
 # Music Checks
 
-A HolyArrs plugin that checks your music after it arrives. The checks only read your files. Its page offers buttons for the next steps (choose another pressing, turn a release down, search, rescan, re-check), and nothing happens until you press one. It never deletes or moves a file.
+A HolyArrs plugin that checks your music after it arrives. The checks only read your files. Its page offers one-press fixes (choose another pressing, turn a release down and search for another, rescan and re-check), and nothing happens until you press one. It never deletes or moves a file.
 
 ## What it checks
 
@@ -20,11 +20,11 @@ A slow **sweep** also checks the music you already have, newest artists first, d
 - **The sweep** sends one summary a day after its hours end, never a message per album.
 - **The Home widget** shows totals, where the sweep is, and the latest fails.
 - **The Music checks page** lists every unsure and failed album (unsure first) with the reason and numbered buttons for what to do next, in order:
-  - **Use pressing: …** when the files fit, or are tagged as, another pressing of the album. Then **Rescan the artist** so HolyArrs links the files to it.
-  - **Turn down the release** and **Search for another release (no grab)**, for other fails. They only appear when the album's Library folder isn't look-only, since HolyArrs can't replace files there. Turn down first looks up the release HolyArrs grabbed for the album and names it. Search finds releases but never grabs; you pick one on the album's page.
-  - **Rescan the artist** (HolyArrs looks at the folder again), then **Re-check** (the plugin checks the album again even if its files haven't changed).
+  - **Use this pressing** when the files fit, or are tagged as, another pressing of the album. One press chooses it, rescans the artist so HolyArrs links the files to it, and asks for a re-check that waits until the files are linked (up to 15 minutes).
+  - **Turn down and search**, for other fails. It only appears when the album's Library folder isn't look-only, since HolyArrs can't replace files there. It first looks up the release HolyArrs grabbed for the album and names it; then one press turns it down and searches for another. The search never grabs: you pick a release on the album's page.
+  - **Rescan and re-check** (HolyArrs looks at the folder again, then the plugin checks the album once the files are linked), and **Re-check** alone (the plugin checks the album again even if its files haven't changed). Re-checks you ask for go ahead of the nightly sweep.
 
-  Use pressing and Turn down ask for a second press. Each button calls HolyArrs through the page with the plugin's permission *and* your own, so someone without the right can't use it. The result shows under the buttons. Re-check works for 10 minutes after the page is opened, because the page's own address expires; open it again after that. A re-check's fail is shown on the page, not messaged.
+  Use this pressing and Turn down and search ask for a second press. Each button calls HolyArrs through the page with the plugin's permission *and* your own, so someone without the right can't use it. The result shows under the buttons. Re-check works for 10 minutes after the page is opened, because the page's own address expires; open it again after that. A re-check's fail is shown on the page, not messaged.
 
 ## Settings
 

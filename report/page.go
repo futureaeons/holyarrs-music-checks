@@ -294,7 +294,7 @@ func actionsCell(a state.Album, queued bool) string {
 		for _, x := range as {
 			cls := "btn"
 			switch x.Kind {
-			case ActPressing:
+			case ActPressing, ActTurnDown:
 				cls += " primary"
 			case ActRecheck:
 				cls += " plain"

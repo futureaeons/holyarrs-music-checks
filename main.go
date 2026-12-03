@@ -38,7 +38,7 @@ import (
 )
 
 // version is the plugin's version; holyarrs-plugin.json says the same.
-const version = "0.11.1"
+const version = "0.11.2"
 
 const userAgent = "holyarrs-music-checks/" + version + " ( https://github.com/futureaeons/holyarrs-music-checks )"
 
@@ -242,7 +242,12 @@ func run(ctx context.Context, log *slog.Logger, getenv func(string) string, stdi
 	var a *audit.Auditor
 	rep := report.New(report.Config{Store: st, Client: c, Alerts: cfg.alerts, Widget: true, Page: true,
 		SweepOn: cfg.perHour > 0, InSweepWindow: cfg.hours.Contains, Batch: testBatch, Log: log.With("part", "report"),
-		Recheck: func(id int64) (bool, error) { return a.Recheck(id) }})
+		Recheck: func(id int64, afterRescan bool) (bool, error) {
+			if afterRescan {
+				return a.RecheckAfterRescan(id)
+			}
+			return a.Recheck(id)
+		}})
 	a = audit.New(st, c, audit.Config{Settle: testSettle, SweepPerHour: cfg.perHour, SweepHours: cfg.hours, Roots: roots,
 		Options: cfg.engine(cache), OnVerdict: func(audit.Finding) { rep.Changed() }, Record: newRecorder(cfg.data, log).record, Log: log.With("part", "audit")})
 

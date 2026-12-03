@@ -9,6 +9,11 @@ package report
 // is a file request to the plugin itself (recheck/<album>.svg): the page's
 // address carries a token that lasts 10 minutes.
 //
+// The fixes are chained (0.11.2): Use this pressing chooses it, rescans and
+// asks for a Re-check that waits for the files' links (rescanned/<album>.svg);
+// Turn down and search turns the grabbed release down, then searches (no
+// grab); Rescan and re-check is the second half alone.
+//
 // The filters (result, problem, next step, name, order) only show and hide
 // the cards the plugin wrote; they keep no state between openings (the
 // frame's origin is opaque, so it has no storage).
@@ -55,39 +60,66 @@ function problem(r) {
 function result(ok, text) { return {ok: ok, text: text}; }
 function answer(r, text) { return good(r) ? result(true, text) : result(false, problem(r)); }
 
+// fileRecheck asks the plugin for a Re-check through its own page file:
+// recheck/<album>.svg, or rescanned/<album>.svg straight after a rescan
+// (the plugin waits for HolyArrs to link the files). The page's address
+// carries a token that lasts 10 minutes: null when it is too old.
+function fileRecheck(album, afterRescan) {
+  if (Date.now() - opened > STALE) return Promise.resolve(null);
+  return new Promise(function (resolve) {
+    var img = new Image();
+    img.onload = function () { resolve(true); };
+    // HolyArrs answers page files with Cross-Origin-Resource-Policy:
+    // same-origin and this frame's origin is opaque, so the browser hides
+    // even a good answer: onerror can't tell queued from refused. The
+    // page shows "Re-check queued." once it's opened again.
+    img.onerror = function () { resolve(false); };
+    img.src = (afterRescan ? "rescanned/" : "recheck/") + album + ".svg?t=" + Date.now();
+  });
+}
+
+// rescanThenRecheck: the second half of the chained buttons. done is what
+// already happened ("" or "pressing chosen; "), said first.
+function rescanThenRecheck(d, st, done) {
+  step(st, done + "rescanning the artist");
+  return call("POST", "/api/v1/titles/" + d.artist + "/rescan").then(function (r) {
+    if (!good(r)) return result(false, done + "but the rescan failed: " + problem(r) + ". Press Rescan and re-check");
+    var job = r.body && r.body.job_id ? " (job " + r.body.job_id + ")" : "";
+    return fileRecheck(d.album, true).then(function (sent) {
+      if (sent === null) return result(true, done + "rescan queued" + job + "; this page is over 10 minutes old, so open it again and press Re-check");
+      return result(true, done + "rescan queued" + job + "; the re-check runs once HolyArrs has linked the files: open this page again in a few minutes");
+    });
+  });
+}
+
 var run = {
   recheck: function (d) {
-    if (Date.now() - opened > STALE) return Promise.resolve(result(false, "this page is over 10 minutes old: open it again, then press Re-check"));
-    return new Promise(function (resolve) {
-      var img = new Image();
-      img.onload = function () { resolve(result(true, "re-check queued: open this page again in a few minutes for the result")); };
-      // HolyArrs answers page files with Cross-Origin-Resource-Policy:
-      // same-origin and this frame's origin is opaque, so the browser hides
-      // even a good answer: onerror can't tell queued from refused. The
-      // page shows "Re-check queued." once it's opened again.
-      img.onerror = function () { resolve(result(true, "re-check sent: open this page again in a minute or two to see it")); };
-      img.src = "recheck/" + d.album + ".svg?t=" + Date.now();
+    return fileRecheck(d.album, false).then(function (sent) {
+      if (sent === null) return result(false, "this page is over 10 minutes old: open it again, then press Re-check");
+      return result(true, sent ? "re-check queued: open this page again in a few minutes for the result" : "re-check sent: open this page again in a minute or two to see it");
     });
   },
-  rescan: function (d) {
-    return call("POST", "/api/v1/titles/" + d.artist + "/rescan").then(function (r) {
-      return answer(r, "rescan queued in HolyArrs" + (r.body && r.body.job_id ? " (job " + r.body.job_id + ")" : "") + "; Re-check once it has run");
-    });
+  rescan: function (d, b, st) {
+    return rescanThenRecheck(d, st, "");
   },
-  search: function (d) {
-    return call("POST", "/api/v1/titles/" + d.artist + "/search", {choose: false, album_id: Number(d.album)}).then(function (r) {
-      return answer(r, "search queued; nothing is grabbed. Pick a release on the album's page in HolyArrs");
-    });
-  },
-  pressing: function (d) {
+  pressing: function (d, b, st) {
+    step(st, "choosing the pressing");
     return call("PUT", "/api/v1/albums/" + d.album, {pressing_id: Number(d.pressing)}).then(function (r) {
-      return answer(r, "pressing chosen; now Rescan so the files link to it");
+      if (!good(r)) return result(false, problem(r));
+      return rescanThenRecheck(d, st, "pressing chosen; ");
     });
   },
-  turndown: function (d, b) {
+  turndown: function (d, b, st) {
     var reason = ("Music Checks: " + (d.why || "")).slice(0, 480);
+    step(st, "turning the release down");
     return call("POST", "/api/v1/releases/" + b.dataset.release + "/turn-down", {reason: reason}).then(function (r) {
-      return answer(r, "release turned down; Search to look for another");
+      if (!good(r)) return result(false, problem(r));
+      step(st, "release turned down; searching for another");
+      return call("POST", "/api/v1/titles/" + d.artist + "/search", {choose: false, album_id: Number(d.album)}).then(function (r) {
+        // The release is turned down either way: don't offer it again.
+        if (!good(r)) return {ok: false, done: true, text: "release turned down, but the search failed: " + problem(r) + ". Search on the album's page in HolyArrs"};
+        return result(true, "release turned down; search queued, nothing is grabbed. Pick a release on the album's page in HolyArrs");
+      });
     });
   }
 };
@@ -108,6 +140,7 @@ function grabbed(d) {
 }
 
 function show(st, x) { st.textContent = x.text; st.className = "st " + (x.ok ? "ok" : "err"); }
+function step(st, text) { st.textContent = text; st.className = "st"; }
 function busy(b, st, text) { b.disabled = true; st.textContent = text; st.className = "st"; }
 function disarm(b) {
   if (b.dataset.armed !== "1") return;
@@ -228,9 +261,9 @@ document.addEventListener("click", function (e) {
   }
   disarm(b);
   busy(b, st, "working");
-  run[act](d, b).then(function (x) {
+  run[act](d, b, st).then(function (x) {
     show(st, x);
-    if (!x.ok) { b.disabled = false; return; }
+    if (!x.ok && !x.done) { b.disabled = false; return; }
     b.classList.add("done");
     var row = b.closest(".row");
     if (row) row.classList.add("actioned");

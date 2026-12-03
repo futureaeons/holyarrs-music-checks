@@ -80,6 +80,10 @@ type Job struct {
 	Tries    int       `json:"tries,omitempty"`
 	// Force: check even when the files already have a verdict (Re-check).
 	Force bool `json:"force,omitempty"`
+	// WaitLinks: a Re-check sent straight after a rescan (the page's
+	// chained buttons). Until this time the check holds while HolyArrs has
+	// not linked the album's files yet; after it, it runs as it is.
+	WaitLinks time.Time `json:"wait_links,omitzero"`
 }
 
 // AlbumRecord is the last verdict for one album.
@@ -434,27 +438,70 @@ func (s *Store) Expand(jobs []Job) error {
 }
 
 // Recheck queues a forced check of an album that already has a record
-// (the findings page's Re-check). A job already queued for the album is
-// marked forced instead, keeping its reason and settle time. ok false: no
-// such album.
+// (the findings page's Re-check), ahead of the sweep and event backlog: the
+// owner is waiting for it. A job already queued for the album is forced
+// and moved forward instead, keeping its reason and settle time. ok false:
+// no such album.
 func (s *Store) Recheck(albumID int64, now time.Time) (ok bool, err error) {
+	return s.RecheckAfter(albumID, now, 0, 0)
+}
+
+// RecheckAfter is Recheck for a Re-check sent straight after a rescan: due
+// after settle, and holding for the files to be linked until now+hold (0:
+// no hold).
+func (s *Store) RecheckAfter(albumID int64, now time.Time, settle, hold time.Duration) (ok bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rec, had := s.d.Albums[albumID]
 	if !had || albumID <= 0 {
 		return false, nil
 	}
-	if c := s.d.Current; c != nil && c.Force && c.AlbumID == albumID {
+	if c := s.d.Current; c != nil && c.Force && c.AlbumID == albumID && hold == 0 {
 		return true, nil // its forced check is running: it reads the files fresh
 	}
 	j := Job{Key: fmt.Sprintf("album:%d", albumID), ArtistID: rec.ArtistID, Artist: rec.Artist, AlbumID: albumID,
-		Reason: ReasonRecheck, Added: now, Due: now, Force: true}
-	if i := s.findLocked(j); i >= 0 {
-		s.d.Queue[i].Force = true
-	} else {
-		s.d.Queue = append(s.d.Queue, j)
+		Reason: ReasonRecheck, Added: now, Due: now.Add(settle), Force: true}
+	if hold > 0 {
+		j.WaitLinks = now.Add(hold)
 	}
+	if i := s.findLocked(j); i >= 0 {
+		q := s.d.Queue[i]
+		q.Force = true
+		q.Due = later(q.Due, j.Due)
+		q.WaitLinks = later(q.WaitLinks, j.WaitLinks)
+		s.d.Queue = slices.Delete(s.d.Queue, i, i+1)
+		j = q
+	}
+	s.d.Queue = slices.Insert(s.d.Queue, s.frontLocked(), j)
 	return true, s.saveLocked()
+}
+
+// frontLocked is where a pressed Re-check goes: after the Re-checks already
+// pressed (in the order pressed), before everything else.
+func (s *Store) frontLocked() int {
+	i := 0
+	for i < len(s.d.Queue) && s.d.Queue[i].Force {
+		i++
+	}
+	return i
+}
+
+// Hold puts the running check back at the front of the queue, due at due,
+// without counting the start as a try: a Re-check waiting for HolyArrs to
+// link the files after a rescan.
+func (s *Store) Hold(due time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.d.Current
+	if c == nil {
+		return errors.New("state: no check is running")
+	}
+	j := *c
+	j.Tries--
+	j.Due = due
+	s.d.Current = nil
+	s.d.Queue = slices.Insert(s.d.Queue, 0, j)
+	return s.saveLocked()
 }
 
 // Checked says whether the album's current files already have a verdict.

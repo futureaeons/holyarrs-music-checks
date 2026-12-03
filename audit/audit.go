@@ -31,6 +31,12 @@ const (
 	DefaultSweepPerHour = 30
 	DefaultPassGap      = 24 * time.Hour
 	DefaultRetryAfter   = 5 * time.Minute
+	// A Re-check sent after a rescan (the page's chained buttons) starts
+	// DefaultRescanSettle later, then looks every DefaultLinkStep for the
+	// files to be linked, for at most DefaultLinkWait.
+	DefaultRescanSettle = 20 * time.Second
+	DefaultLinkStep     = 30 * time.Second
+	DefaultLinkWait     = 15 * time.Minute
 	maxWait             = time.Minute // the loop looks again at least this often (window edges)
 )
 
@@ -82,6 +88,9 @@ type Config struct {
 	// SweepStep is the least time between sweep steps that only call
 	// HolyArrs (default DefaultSweepStep).
 	SweepStep time.Duration
+	// RescanSettle, LinkStep, LinkWait: a Re-check after a rescan (see the
+	// Default* constants).
+	RescanSettle, LinkStep, LinkWait time.Duration
 
 	Roots   []Root
 	Options musiccheck.Options // engine options for the default CheckFunc
@@ -132,6 +141,15 @@ func New(st *state.Store, c *holyarrs.Client, cfg Config) *Auditor {
 	if cfg.RetryAfter <= 0 {
 		cfg.RetryAfter = DefaultRetryAfter
 	}
+	if cfg.RescanSettle == 0 {
+		cfg.RescanSettle = DefaultRescanSettle
+	}
+	if cfg.LinkStep == 0 {
+		cfg.LinkStep = DefaultLinkStep
+	}
+	if cfg.LinkWait == 0 {
+		cfg.LinkWait = DefaultLinkWait
+	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
@@ -160,6 +178,18 @@ func (a *Auditor) Recheck(albumID int64) (bool, error) {
 	ok, err := a.st.Recheck(albumID, a.cfg.Now())
 	if ok && err == nil {
 		a.log.Info("re-check asked from the findings page", "album_id", albumID)
+		a.Wake()
+	}
+	return ok, err
+}
+
+// RecheckAfterRescan is Recheck sent straight after the page queued a
+// rescan: the check waits until HolyArrs has linked the album's files (or
+// LinkWait passes), so it doesn't read the links from before the rescan.
+func (a *Auditor) RecheckAfterRescan(albumID int64) (bool, error) {
+	ok, err := a.st.RecheckAfter(albumID, a.cfg.Now(), a.cfg.RescanSettle, a.cfg.LinkWait)
+	if ok && err == nil {
+		a.log.Info("re-check after a rescan asked from the findings page", "album_id", albumID)
 		a.Wake()
 	}
 	return ok, err
@@ -283,6 +313,13 @@ func (a *Auditor) checkJob(ctx context.Context, j state.Job) error {
 	}
 	l := a.log.With("album_id", j.AlbumID, "reason", j.Reason)
 	key := holyarrs.FilesKey(al.Tracks)
+	if now := a.cfg.Now(); !j.WaitLinks.IsZero() && !a.linked(key, al.Tracks) {
+		if now.Before(j.WaitLinks) {
+			l.Debug("re-check waits for HolyArrs to link the files")
+			return a.st.Hold(now.Add(a.cfg.LinkStep))
+		}
+		l.Info("re-check: the rescan did not link every file in time; checking as it is", "linked", holyarrs.FileCount(al.Tracks))
+	}
 	if key == "" {
 		l.Info("album has no files; nothing to check")
 		return a.st.Skip()
@@ -636,6 +673,23 @@ func PressingTracks(p holyarrs.Pressing) []musiccheck.Track {
 // cause (a folder renamed, a share that dropped out) can pass.
 func notFound(rec state.AlbumRecord) bool {
 	return rec.Result == string(musiccheck.Unsure) && strings.HasPrefix(rec.Why, "files: couldn't find the files")
+}
+
+// linked says whether HolyArrs has linked a file to every track of the
+// album. Choosing a pressing leaves its tracks unlinked until the rescan
+// runs (seen live); an album that really lacks tracks waits LinkWait, then
+// is checked as it is.
+func (a *Auditor) linked(key string, tracks []holyarrs.Track) bool {
+	if key == "" {
+		return false
+	}
+	live := 0
+	for _, t := range tracks {
+		if !t.Dropped {
+			live++
+		}
+	}
+	return holyarrs.FileCount(tracks) == live
 }
 
 func found(loc musiccheck.LocateResult) int {

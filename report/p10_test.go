@@ -36,7 +36,7 @@ func TestRecommend(t *testing.T) {
 	}{
 		{"pass", state.AlbumRecord{Result: "pass"}, nil, false},
 		{"unknown", state.AlbumRecord{Result: "unknown"}, nil, false},
-		{"fail, writable", state.AlbumRecord{Result: "fail", Writable: true, Why: "files: 1 of 3 damaged"}, []string{ActTurnDown, ActSearch, ActRescan, ActRecheck}, false},
+		{"fail, writable", state.AlbumRecord{Result: "fail", Writable: true, Why: "files: 1 of 3 damaged"}, []string{ActTurnDown, ActRescan, ActRecheck}, false},
 		{"fail, look-only", state.AlbumRecord{Result: "fail", Why: "files: 1 of 3 damaged"}, []string{ActRescan, ActRecheck}, true},
 		{"unsure, other pressing", pressing, []string{ActPressing, ActRescan, ActRecheck}, false},
 		{"fail, other pressing, writable", func() state.AlbumRecord { r := pressing; r.Result, r.Writable = "fail", true; return r }(), []string{ActPressing, ActRescan, ActRecheck}, false},
@@ -112,7 +112,7 @@ func TestPageActions(t *testing.T) {
 		t.Fatalf("want 4 action cells (fails and unsure), got %d", len(c))
 	}
 	has := func(id, s string) bool { return strings.Contains(c[id], s) }
-	if !has("1", `data-act="turndown"`) || !has("1", `data-act="search"`) || !has("1", `data-act="rescan"`) || !has("1", `data-act="recheck"`) {
+	if !has("1", `data-act="turndown"`) || has("1", `data-act="search"`) || !has("1", `data-act="rescan"`) || !has("1", `data-act="recheck"`) {
 		t.Fatalf("writable fail: %s", c["1"])
 	}
 	if !has("1", `data-artist="42"`) || !has("1", `data-why="files: 1 of 3 files damaged, 01 - &#34;x&#34; &lt;b&gt;.flac: damaged frame after 4 s"`) {
@@ -133,16 +133,29 @@ func TestPageActions(t *testing.T) {
 	for _, m := range order {
 		got = append(got, m[1])
 	}
-	if !slices.Equal(got, []string{ActTurnDown, ActSearch, ActRescan, ActRecheck}) {
+	if !slices.Equal(got, []string{ActTurnDown, ActRescan, ActRecheck}) {
 		t.Fatalf("order %v", got)
+	}
+	// The one-press fixes stand out.
+	for _, id := range []string{"1", "3"} {
+		if !regexp.MustCompile(`class="btn primary" data-act="(turndown|pressing)"`).MatchString(c[id]) {
+			t.Fatalf("not primary: %s", c[id])
+		}
 	}
 }
 
 // The page's Re-check is a file request to the plugin itself: recheck/<id>.svg
 // queues a forced check and answers a small image, anything else is a 404.
 func TestRecheckFile(t *testing.T) {
-	var asked []int64
-	known := func(id int64) (bool, error) { asked = append(asked, id); return id == 9001, nil }
+	type ask struct {
+		id     int64
+		rescan bool
+	}
+	var asked []ask
+	known := func(id int64, rescan bool) (bool, error) {
+		asked = append(asked, ask{id, rescan})
+		return id == 9001, nil
+	}
 	g := newRig(t, Config{Page: true, Tick: time.Hour, Recheck: known})
 	job := func(p string) holyarrs.FileAnswer {
 		b, _ := json.Marshal(map[string]string{"path": p})
@@ -152,12 +165,16 @@ func TestRecheckFile(t *testing.T) {
 	if a.Status != 200 || a.Type != "image/svg+xml" || !strings.HasPrefix(string(a.Body), "<svg") {
 		t.Fatalf("%+v", a)
 	}
-	for _, p := range []string{"recheck/424242.svg", "recheck/abc.svg", "recheck/9001.png", "recheck/-1.svg", "recheck/9001.svg/x", "recheck/.svg", "recheck/09001x.svg"} {
+	// After a rescan (the chained buttons): the same, holding for links.
+	if a := job("rescanned/9001.svg"); a.Status != 200 || a.Type != "image/svg+xml" {
+		t.Fatalf("%+v", a)
+	}
+	for _, p := range []string{"recheck/424242.svg", "recheck/abc.svg", "recheck/9001.png", "recheck/-1.svg", "recheck/9001.svg/x", "recheck/.svg", "recheck/09001x.svg", "rescanned/x.svg", "rescanned/9001", "rescan/9001.svg"} {
 		if a := job(p); a.Status != 404 {
 			t.Fatalf("%s: %d", p, a.Status)
 		}
 	}
-	if !slices.Equal(asked, []int64{9001, 424242}) {
+	if !slices.Equal(asked, []ask{{9001, false}, {9001, true}, {424242, false}}) {
 		t.Fatalf("asked %v", asked)
 	}
 	if a := job("index.html"); a.Status != 200 {

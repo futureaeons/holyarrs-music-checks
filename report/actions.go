@@ -11,11 +11,17 @@ import (
 // which holds every call to the plugin's permissions AND the signed-in
 // person's own; nothing happens until a button is pressed.
 const (
-	ActPressing = "pressing" // PUT /albums/{id} {"pressing_id"} (library.music.change)
-	ActTurnDown = "turndown" // GET /titles/{id}/releases?album_id, then POST /releases/{id}/turn-down (downloads.releases.change)
-	ActSearch   = "search"   // POST /titles/{id}/search {"choose": false, "album_id"} (library.change): finds, never grabs
-	ActRescan   = "rescan"   // POST /titles/{id}/rescan (library.change)
-	ActRecheck  = "recheck"  // the plugin's own page file recheck/<album>.svg (no permission)
+	// PUT /albums/{id} {"pressing_id"}, then Rescan and re-check (0.11.2: one press)
+	ActPressing = "pressing"
+	// GET /titles/{id}/releases?album_id, POST /releases/{id}/turn-down
+	// (downloads.releases.change), then POST /titles/{id}/search
+	// {"choose": false, "album_id"} (library.change): finds, never grabs
+	ActTurnDown = "turndown"
+	// POST /titles/{id}/rescan (library.change), then the plugin's page file
+	// rescanned/<album>.svg: a Re-check that waits for the files' links
+	ActRescan = "rescan"
+	// the plugin's own page file recheck/<album>.svg (no permission)
+	ActRecheck = "recheck"
 )
 
 // Action is one recommended step for a finding, in the order to take them.
@@ -33,14 +39,16 @@ const pressingLabelMax = 120
 // Recommend is the ordered list of actions for a fail or unsure finding;
 // nil for anything else.
 //
-//   - Files that fit (or are tagged as) another pressing: choose it, then
-//     Rescan so HolyArrs links the files to it. Turning the release down or
-//     searching would replace files that are fine.
+//   - Files that fit (or are tagged as) another pressing: one press chooses
+//     it, rescans so HolyArrs links the files to it, and re-checks once they
+//     are linked. Turning the release down or searching would replace files
+//     that are fine.
 //   - Any other fail, when HolyArrs may replace the files (the folder isn't
-//     look-only): turn the grabbed release down, then search for another
-//     (no grab: the owner picks).
-//   - Always: Rescan the artist (HolyArrs looks at the folder again, e.g.
-//     after the files were replaced elsewhere), then Re-check.
+//     look-only): one press turns the grabbed release down and searches for
+//     another (no grab: the owner picks).
+//   - Always: Rescan and re-check (HolyArrs looks at the folder again, e.g.
+//     after the files were replaced elsewhere, then the plugin checks it
+//     once the files are linked), and Re-check alone.
 func Recommend(a state.Album) []Action {
 	if a.Result != "fail" && a.Result != "unsure" {
 		return nil
@@ -50,12 +58,10 @@ func Recommend(a state.Album) []Action {
 	case a.PressingID > 0:
 		out = append(out, Action{Kind: ActPressing, Label: "Use pressing: " + clip(a.PressingLabel, pressingLabelMax), Confirm: true})
 	case a.Result == "fail" && a.Writable:
-		out = append(out,
-			Action{Kind: ActTurnDown, Label: "Turn down the release", Confirm: true},
-			Action{Kind: ActSearch, Label: "Search for another release (no grab)"})
+		out = append(out, Action{Kind: ActTurnDown, Label: "Turn down and search", Confirm: true})
 	}
 	return append(out,
-		Action{Kind: ActRescan, Label: "Rescan the artist"},
+		Action{Kind: ActRescan, Label: "Rescan and re-check"},
 		Action{Kind: ActRecheck, Label: "Re-check"})
 }
 
@@ -68,16 +74,26 @@ func Advice(a state.Album) string {
 	return "HolyArrs can't replace these files (look-only folder, or not known yet): fix them where they come from, then Rescan and Re-check."
 }
 
-// The page file that asks for a Re-check: recheck/<album id>.svg.
-const recheckPrefix, recheckSuffix = "recheck/", ".svg"
+// The page files that ask for a Re-check: recheck/<album id>.svg, and
+// rescanned/<album id>.svg sent straight after a rescan (it waits for the
+// files to be linked).
+const recheckPrefix, rescannedPrefix, recheckSuffix = "recheck/", "rescanned/", ".svg"
 
-// recheckID reads the album id from a Re-check file path (0 if it isn't one).
-func recheckID(p string) int64 {
-	s, ok := strings.CutPrefix(p, recheckPrefix)
-	if !ok {
-		return 0
+// recheckFile reads the album id from a Re-check file path (0 if it isn't
+// one) and whether it follows a rescan.
+func recheckFile(p string) (id int64, afterRescan bool) {
+	if s, ok := strings.CutPrefix(p, rescannedPrefix); ok {
+		return recheckID(s), true
 	}
-	s, ok = strings.CutSuffix(s, recheckSuffix)
+	if s, ok := strings.CutPrefix(p, recheckPrefix); ok {
+		return recheckID(s), false
+	}
+	return 0, false
+}
+
+// recheckID reads the album id from "<id>.svg" (0 if it isn't one).
+func recheckID(s string) int64 {
+	s, ok := strings.CutSuffix(s, recheckSuffix)
 	if !ok || s == "" || len(s) > 18 || s[0] == '0' {
 		return 0
 	}
