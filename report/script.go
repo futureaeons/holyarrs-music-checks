@@ -12,7 +12,9 @@ package report
 // The fixes are chained (0.11.2): Use this pressing chooses it, rescans and
 // asks for a Re-check that waits for the files' links (rescanned/<album>.svg);
 // Turn down and search turns the grabbed release down, then searches (no
-// grab); Rescan and re-check is the second half alone.
+// grab, no file touched: HolyArrs only fills tracks that have no file, so
+// replacing files means deleting them first, then Rescan and re-check, then
+// picking a release); Rescan and re-check is the second half alone.
 //
 // The filters (result, problem, next step, name, order) only show and hide
 // the cards the plugin wrote. The frame's origin is opaque, so it has no
@@ -147,7 +149,7 @@ var run = {
       return call("POST", "/api/v1/titles/" + d.artist + "/search", {choose: false, album_id: Number(d.album)}).then(function (r) {
         // The release is turned down either way: don't offer it again.
         if (!good(r)) return {ok: false, done: true, text: "release turned down, but the search failed: " + problem(r) + ". Search on the album's page in HolyArrs"};
-        return result(true, "release turned down; search queued, nothing is grabbed. Pick a release on the album's page in HolyArrs, or choose the pressing the files fit if none suits");
+        return result(true, "release turned down; search queued, nothing is grabbed and your files are untouched. HolyArrs only fills tracks that have no file: delete the bad files, Rescan and re-check, then pick a release on the album's page (or choose the pressing the files fit)");
       });
     });
   }
@@ -170,8 +172,8 @@ function grabbed(d) {
       list.forEach(function (x) {
         if (x && Array.isArray(x.reasons) && x.reasons.some(function (q) { return q && q.code === "hard.turned_down"; })) down = x;
       });
-      if (down) return {ok: false, done: true, text: "HolyArrs already turned down " + String(down.name || "release " + down.id) + " and grabbed nothing since. Pick a release on the album's page in HolyArrs, or choose the pressing the files fit"};
-      return result(false, "HolyArrs has no grabbed release for this album (it may have come from Lidarr or a by-hand import)");
+      if (down) return {ok: false, done: true, text: "HolyArrs already turned down " + String(down.name || "release " + down.id) + " and grabbed nothing since, and your files are untouched. To replace them: delete the bad files, Rescan and re-check, then pick another release on the album's page in HolyArrs (or choose the pressing the files fit)"};
+      return result(false, "HolyArrs has no grabbed release for this album (it may have come from Lidarr or a by-hand import), so there is nothing to turn down. To replace the files: delete the bad ones, Rescan and re-check, then search on the album's page");
     }
     return {ok: true, id: best.id, name: String(best.name || "release " + best.id)};
   });
@@ -185,12 +187,12 @@ function disarm(b) {
   b.dataset.armed = "";
   b.textContent = b.dataset.label;
 }
-function arm(b, st, label) {
+function arm(b, st, label, hint) {
   if (b.dataset.armed !== "1") b.dataset.label = b.textContent;
   b.dataset.armed = "1";
   b.dataset.until = String(Date.now() + ARMED);
   b.textContent = label;
-  st.textContent = "press again to confirm";
+  st.textContent = hint || "press again to confirm";
   st.className = "st";
   setTimeout(function () {
     if (b.dataset.armed === "1" && Date.now() >= Number(b.dataset.until)) { disarm(b); st.textContent = ""; }
@@ -297,7 +299,7 @@ document.addEventListener("click", function (e) {
       }
       b.disabled = false;
       b.dataset.release = String(x.id);
-      arm(b, st, "Confirm: turn down " + x.name);
+      arm(b, st, "Confirm: turn down " + x.name, "press again: turns it down and searches, nothing is grabbed, your files stay");
     });
     return;
   }

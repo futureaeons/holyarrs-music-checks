@@ -281,6 +281,7 @@ const scenarios = {
     await flush();
     check(p.posted.length === 1, "turned down before confirm");
     check(b.textContent === "Confirm: turn down Lab.Lanterns-Small.Hours-WEB-FLAC", "armed " + b.textContent);
+    check(/files stay/.test(p.st(1).textContent) && /nothing is grabbed/.test(p.st(1).textContent), "armed note " + p.st(1).textContent);
     p.click(b);
     const m = p.posted[1];
     check(m && m.method === "POST" && m.path === "/api/v1/releases/8/turn-down", "call " + JSON.stringify(m));
@@ -293,6 +294,7 @@ const scenarios = {
     await flush();
     const t = p.st(1).textContent;
     check(/turned down/.test(t) && /nothing is grabbed/.test(t) && /pressing/.test(t) && b.disabled && b.classList.contains("done"), "ok " + t);
+    check(/files are untouched/.test(t) && /delete the bad files/.test(t) && /Rescan and re-check/.test(t), "how to replace " + t);
   },
   async "turn down and search: turned down but the search is refused"() {
     const p = load();
@@ -317,7 +319,7 @@ const scenarios = {
     p.reply(200, { releases: [{ id: 5, state: "refused", name: "bad", reasons: [{ code: "match.album", effect: "fail", text: "x" }] }, { id: 7, state: "refused", name: "Lab.Lanterns-Small.Hours-WEB-FLAC", reasons: [{ code: "hard.turned_down", effect: "fail", text: "this Release was turned down for this Slot before" }] }], total: 2 });
     await flush();
     const t = p.st(1).textContent;
-    check(p.posted.length === 1 && /already turned down/.test(t) && /Lab\.Lanterns-Small\.Hours-WEB-FLAC/.test(t) && !/Lidarr/.test(t), "text " + t);
+    check(p.posted.length === 1 && /already turned down/.test(t) && /Lab\.Lanterns-Small\.Hours-WEB-FLAC/.test(t) && !/Lidarr/.test(t) && /delete the bad files/.test(t) && /Rescan and re-check/.test(t), "text " + t);
     check(b.disabled && b.classList.contains("done") && !/^Confirm/.test(b.textContent), "offered again");
   },
   async "turn down: no grabbed release, nothing sent"() {

@@ -36,7 +36,7 @@ func TestRecommend(t *testing.T) {
 	}{
 		{"pass", state.AlbumRecord{Result: "pass"}, nil, false},
 		{"unknown", state.AlbumRecord{Result: "unknown"}, nil, false},
-		{"fail, writable", state.AlbumRecord{Result: "fail", Writable: true, Why: "files: 1 of 3 damaged"}, []string{ActTurnDown, ActRescan, ActRecheck}, false},
+		{"fail, writable", state.AlbumRecord{Result: "fail", Writable: true, Why: "files: 1 of 3 damaged"}, []string{ActTurnDown, ActRescan, ActRecheck}, true},
 		{"fail, look-only", state.AlbumRecord{Result: "fail", LookOnly: true, Why: "files: 1 of 3 damaged"}, []string{ActRescan, ActRecheck}, true},
 		{"fail, folder not known", state.AlbumRecord{Result: "fail", Why: "files: 1 of 3 damaged"}, []string{ActRescan, ActRecheck}, true},
 		{"unsure, other pressing", pressing, []string{ActPressing, ActRescan, ActRecheck}, false},
@@ -239,7 +239,7 @@ func TestFolderWords(t *testing.T) {
 		rec          state.AlbumRecord
 		note, advice string // substrings
 	}{
-		{"writable", state.AlbumRecord{Result: "fail", Writable: true}, "", ""},
+		{"writable", state.AlbumRecord{Result: "fail", Writable: true}, "", "keeps your files"},
 		{"look-only", state.AlbumRecord{Result: "fail", LookOnly: true}, "look-only folder", "look-only folder"},
 		{"not known", state.AlbumRecord{Result: "fail"}, "folder not checked yet", "Re-check to find out"},
 	} {
@@ -256,5 +256,33 @@ func TestFolderWords(t *testing.T) {
 				t.Fatalf("not known called look-only: %q", adv)
 			}
 		})
+	}
+}
+
+// Turn down and search says what it does and doesn't do: it keeps the files
+// and grabs nothing, and a new release only fills tracks that have no file,
+// so replacing files means deleting them first.
+func TestTurnDownWords(t *testing.T) {
+	a := state.Album{ID: 1, AlbumRecord: state.AlbumRecord{Result: "fail", Writable: true, Why: "files: 1 of 3 damaged"}}
+	adv := Advice(a)
+	for _, want := range []string{"keeps your files", "grabs nothing", "delete them", "Rescan and re-check", "only fills tracks with no file"} {
+		if !strings.Contains(adv, want) {
+			t.Fatalf("advice %q lacks %q", adv, want)
+		}
+	}
+	// The pressing fix doesn't replace anything: no note.
+	p := a
+	p.PressingID, p.PressingLabel = 19002, "Small Hours (2025, XW, Digital Media, 3 tracks)"
+	if s := Advice(p); s != "" {
+		t.Fatalf("pressing row has advice %q", s)
+	}
+	var step Problem
+	for _, s := range Steps {
+		if s.ID == StepReplace {
+			step = s
+		}
+	}
+	if step.Label != "Turn down and search" || !strings.Contains(step.Hint, "no files are removed") || !strings.Contains(step.Hint, "delete") {
+		t.Fatalf("step %+v", step)
 	}
 }

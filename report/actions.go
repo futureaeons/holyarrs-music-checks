@@ -45,7 +45,9 @@ const pressingLabelMax = 120
 //     that are fine.
 //   - Any other fail, when HolyArrs may replace the files (the folder isn't
 //     look-only): one press turns the grabbed release down and searches for
-//     another (no grab: the owner picks).
+//     another (no grab: the owner picks). It removes no files and a new
+//     release only fills tracks with no file, so the note under the buttons
+//     says to delete the bad files, rescan, then pick a release.
 //   - Always: Rescan and re-check (HolyArrs looks at the folder again, e.g.
 //     after the files were replaced elsewhere, then the plugin checks it
 //     once the files are linked), and Re-check alone.
@@ -65,13 +67,22 @@ func Recommend(a state.Album) []Action {
 		Action{Kind: ActRecheck, Label: "Re-check"})
 }
 
+// turnDownNote says what Turn down and search does and doesn't do. HolyArrs
+// only fills tracks that have no file, so replacing files starts with
+// deleting them.
+const turnDownNote = "Turn down and search keeps your files and grabs nothing. To replace them: delete them, Rescan and re-check, then pick a release (HolyArrs only fills tracks with no file)."
+
 // Advice is a note shown under the buttons, "" for none: a fail HolyArrs
-// can't fix itself because it may not replace the files.
+// can't fix itself because it may not replace the files, or what the Turn
+// down and search button will and won't do.
 func Advice(a state.Album) string {
-	if a.Result != "fail" || a.PressingID > 0 || a.Writable {
+	if a.Result != "fail" || a.PressingID > 0 {
 		return ""
 	}
-	if !a.LookOnly {
+	switch {
+	case a.Writable:
+		return turnDownNote
+	case !a.LookOnly:
 		return "The folder wasn't checked when this result was recorded: Re-check to find out whether HolyArrs can replace these files."
 	}
 	return "HolyArrs can't replace these files (look-only folder): fix them where they come from, then Rescan and Re-check."
