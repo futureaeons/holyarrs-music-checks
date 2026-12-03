@@ -9,6 +9,10 @@ package report
 // is a file request to the plugin itself (recheck/<album>.svg): the page's
 // address carries a token that lasts 10 minutes.
 //
+// The filters (result, problem, next step, name, order) only show and hide
+// the cards the plugin wrote; they keep no state between openings (the
+// frame's origin is opaque, so it has no storage).
+//
 // The frame can't show alert/confirm (no allow-modals), so a button that
 // changes HolyArrs' choices asks for a second press instead. It must hold no
 // "</": it is written inside <script>. Tested under node by
@@ -122,10 +126,94 @@ function arm(b, st, label) {
   }, ARMED);
 }
 
+// ---- filters: result, problem tags, next step, name search, order ----
+var rows = Array.prototype.slice.call(document.querySelectorAll(".row"));
+var list = document.querySelector(".list"), q = document.querySelector(".q"), sorter = document.querySelector(".sort");
+var shownEl = document.querySelector(".shown"), emptyEl = document.querySelector(".empty");
+var f = {result: "all", tag: {}, step: {}, q: ""};
+
+function any(o) { for (var k in o) if (o[k]) return true; return false; }
+function words(s) { return String(s || "").split(" ").filter(Boolean); }
+function has(r, k, v) {
+  var d = r.dataset;
+  if (k === "result") return v === "all" || d.result === v;
+  if (k === "tag") return words(d.tags).indexOf(v) >= 0;
+  if (k === "step") return d.step === v;
+  return false;
+}
+// fits: the row passes every filter but skip's (so a control can count
+// what pressing it would show).
+function fits(r, skip) {
+  if (skip !== "result" && !has(r, "result", f.result)) return false;
+  if (skip !== "tag" && any(f.tag) && !words(r.dataset.tags).some(function (t) { return f.tag[t]; })) return false;
+  if (skip !== "step" && any(f.step) && !f.step[r.dataset.step]) return false;
+  if (f.q && String(r.dataset.name || "").indexOf(f.q) < 0) return false;
+  return true;
+}
+function apply() {
+  var shown = 0;
+  rows.forEach(function (r) { var ok = fits(r); r.hidden = !ok; if (ok) shown++; });
+  Array.prototype.forEach.call(document.querySelectorAll("[data-filter]"), function (b) {
+    var k = b.dataset.filter, v = b.dataset.value;
+    if (k === "clear") { b.hidden = !(f.result !== "all" || any(f.tag) || any(f.step) || f.q); return; }
+    var on = k === "result" ? f.result === v : !!f[k][v];
+    b.setAttribute(b.getAttribute("role") === "radio" ? "aria-checked" : "aria-pressed", String(on));
+    var n = b.querySelector(".n");
+    if (!n) return;
+    var c = 0;
+    rows.forEach(function (r) { if (fits(r, k) && has(r, k, v)) c++; });
+    n.textContent = String(c);
+    if (k !== "result") b.classList.toggle("zero", c === 0 && !on);
+  });
+  if (shownEl) shownEl.textContent = String(shown);
+  if (emptyEl) emptyEl.hidden = shown > 0 || rows.length === 0;
+}
+var orders = {
+  suggested: function (a, b) { return rank(a) - rank(b) || newest(a, b); },
+  newest: function (a, b) { return newest(a, b); },
+  artist: function (a, b) { return String(a.dataset.name).localeCompare(String(b.dataset.name)) || newest(a, b); }
+};
+function rank(r) { return r.dataset.step === "pressing" ? 0 : r.dataset.result === "unsure" ? 1 : 2; }
+function newest(a, b) { return Number(b.dataset.when) - Number(a.dataset.when) || Number(a.dataset.album) - Number(b.dataset.album); }
+function sortBy(how) {
+  if (!list || !orders[how]) return;
+  rows.slice().sort(orders[how]).forEach(function (r) { list.appendChild(r); });
+}
+function filter(b) {
+  var k = b.dataset.filter, v = b.dataset.value;
+  if (k === "clear") {
+    f = {result: "all", tag: {}, step: {}, q: ""};
+    if (q) q.value = "";
+  } else if (k === "result") {
+    // A totals tile toggles: pressing the one already shown goes back to all.
+    f.result = f.result === v && b.getAttribute("role") !== "radio" ? "all" : v;
+  } else if (k === "tag" || k === "step") {
+    f[k][v] = !f[k][v];
+  }
+  apply();
+}
+document.addEventListener("input", function (e) {
+  if (e.target !== q) return;
+  f.q = String(q.value || "").trim().toLowerCase();
+  apply();
+});
+document.addEventListener("change", function (e) {
+  if (e.target === sorter) sortBy(sorter.value);
+});
+document.addEventListener("keydown", function (e) {
+  if (!q) return;
+  if (e.key === "/" && e.target !== q && q.focus) { e.preventDefault(); q.focus(); }
+  else if (e.key === "Escape" && e.target === q && q.value) { q.value = ""; f.q = ""; apply(); }
+});
+
+// ---- the action buttons ----
 document.addEventListener("click", function (e) {
-  var b = e.target && e.target.closest ? e.target.closest("button[data-act]") : null;
+  var t = e.target && e.target.closest ? e.target : null;
+  var fb = t ? t.closest("[data-filter]") : null;
+  if (fb) { filter(fb); return; }
+  var b = t ? t.closest("button[data-act]") : null;
   if (!b || b.disabled || !run[b.dataset.act]) return;
-  var cell = b.closest("td"), st = cell.querySelector(".st"), d = cell.dataset, act = b.dataset.act;
+  var cell = b.closest(".act"), st = cell.querySelector(".st"), d = cell.dataset, act = b.dataset.act;
   var armed = b.dataset.armed === "1" && Date.now() < Number(b.dataset.until);
   if (b.dataset.confirm === "1" && !armed) {
     if (act !== "turndown") { arm(b, st, "Confirm: " + b.textContent); return; }
@@ -144,8 +232,9 @@ document.addEventListener("click", function (e) {
     show(st, x);
     if (!x.ok) { b.disabled = false; return; }
     b.classList.add("done");
-    var row = b.closest("tr");
+    var row = b.closest(".row");
     if (row) row.classList.add("actioned");
   });
 });
+apply();
 })();`

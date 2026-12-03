@@ -1,0 +1,137 @@
+package report
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/futureaeons/holyarrs-music-checks/audit/state"
+)
+
+// Why lines in the shapes audit.Why writes (synthetic names), and the
+// problems and next step each must get.
+func TestProblemsOf(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		rec  state.AlbumRecord
+		want []string
+		step string
+		// parts: the labels the page shows, in order
+		parts []string
+	}{
+		{"wrong length", state.AlbumRecord{Result: "fail", Why: "shape: 1 of 9 tracks has the wrong length, track 1-04 3:21, expected 4:10"},
+			[]string{"length"}, StepSource, []string{"Tracks"}},
+		{"wrong length, writable", state.AlbumRecord{Result: "fail", Writable: true, Why: "shape: album runs 2400s where 2700s is expected (-11.1%)"},
+			[]string{"length"}, StepReplace, []string{"Tracks"}},
+		{"damaged + length", state.AlbumRecord{Result: "fail", Why: "files: 1 of 9 files damaged, 03 - Rune.flac: damaged frame after 12.0s: frame.Frame.parseHeader: invalid sync-code; shape: 1 of 9 tracks has the wrong length, track 1-03 1:02, expected 4:11"},
+			[]string{"damaged", "length"}, StepSource, []string{"Files", "Tracks"}},
+		{"moved split", state.AlbumRecord{Result: "unsure", Why: "shape: boundary between tracks 1-02 and 1-03 moved 12.2s; together they match (+0.1s), track 1-02 3:00, expected 3:12"},
+			[]string{"boundary"}, StepRescan, []string{"Tracks"}},
+		{"file not found (shape)", state.AlbumRecord{Result: "unsure", Why: "shape: 1 of 9 tracks: file not found, track 1-09 file not found"},
+			[]string{"missing"}, StepRescan, []string{"Tracks"}},
+		{"tracks missing", state.AlbumRecord{Result: "fail", Why: "shape: 2 of 9 tracks missing"},
+			[]string{"missing"}, StepSource, []string{"Tracks"}},
+		{"files not found", state.AlbumRecord{Result: "unsure", Why: "files: couldn't find the files: artist folder not found"},
+			[]string{"notfound"}, StepRescan, []string{"Files"}},
+		{"none in folders", state.AlbumRecord{Result: "unsure", Why: "files: none found in the music folders"},
+			[]string{"notfound"}, StepRescan, []string{"Files"}},
+		{"nothing verified + identity note", state.AlbumRecord{Result: "unsure", Why: "files: nothing could be verified; identity not checked: no track could be looked up"},
+			[]string{"unverified"}, StepRescan, []string{"Files", "Note"}},
+		{"other recordings", state.AlbumRecord{Result: "fail", Why: "identity: 3 of 9 checked tracks are other recordings, not on this release"},
+			[]string{"recording"}, StepSource, []string{"Identity"}},
+		{"swapped", state.AlbumRecord{Result: "unsure", Why: "identity: 2 track(s) sound like another track of this release"},
+			[]string{"recording"}, StepRescan, []string{"Identity"}},
+		{"fits another pressing", state.AlbumRecord{Result: "unsure", PressingID: 7, Why: "files fit another pressing: Debut (1993, GB, CD, limited edition, 12 tracks); choose it on the album page if that is the one you have; shape: 2 of 11 tracks have the wrong length, track 1-04 3:21, expected 4:10"},
+			[]string{"pressing", "length"}, StepPressing, []string{"Fits another pressing", "Tracks"}},
+		{"tagged as another pressing", state.AlbumRecord{Result: "unsure", PressingID: 7, Why: "files are tagged as another pressing: Nature Unveiled (1992, GB, CD, 1999 CD reissue, 9 tracks), 9 of 9 files; choose it on the album page if that is the one you have"},
+			[]string{"pressing"}, StepPressing, []string{"Tagged as another pressing"}},
+		{"edition", state.AlbumRecord{Result: "unsure", Why: "edition: possible wrong edition: the files fit 2 other release(s) (Label CAT-1 GB 2001)"},
+			[]string{"edition"}, StepRescan, []string{"Edition"}},
+		{"unknown words", state.AlbumRecord{Result: "fail", Why: "stopped: context canceled"},
+			[]string{"other"}, StepSource, []string{"Note"}},
+		{"empty", state.AlbumRecord{Result: "unsure"}, []string{"other"}, StepRescan, nil},
+		{"pass", state.AlbumRecord{Result: "pass", Why: "shape: 1 of 9 tracks has the wrong length"}, nil, StepRescan, []string{"Tracks"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := state.Album{ID: 1, AlbumRecord: tc.rec}
+			if got := ProblemsOf(a); !slices.Equal(got, tc.want) {
+				t.Fatalf("problems %v, want %v", got, tc.want)
+			}
+			if got := StepOf(a); got != tc.step {
+				t.Fatalf("step %q, want %q", got, tc.step)
+			}
+			var labels []string
+			for _, p := range splitWhy(tc.rec.Why) {
+				labels = append(labels, p.Label)
+				if strings.Contains(p.Text, choosePressing) {
+					t.Fatalf("the button says it: %q", p.Text)
+				}
+			}
+			if !slices.Equal(labels, tc.parts) {
+				t.Fatalf("parts %v, want %v", labels, tc.parts)
+			}
+		})
+	}
+}
+
+// Every problem and step has an id the page's data-tags can carry, a
+// label and a hint; ids are unique.
+func TestProblemList(t *testing.T) {
+	for _, list := range [][]Problem{Problems, Steps} {
+		seen := map[string]bool{}
+		for _, p := range list {
+			if p.ID == "" || strings.ContainsAny(p.ID, " \"<>&") || p.Label == "" || p.Hint == "" || seen[p.ID] {
+				t.Fatalf("%+v", p)
+			}
+			seen[p.ID] = true
+		}
+	}
+}
+
+// The page carries each finding's problems and step for the filters, one
+// chip per problem found (with its count) and none for problems no album
+// has.
+func TestPageFilters(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	body := string(Page(pageData(now), now))
+	for _, s := range []string{
+		`data-album="1" data-result="fail" data-tags="damaged" data-step="replace"`,
+		`data-album="2" data-result="fail" data-tags="length" data-step="source"`,
+		`data-album="3" data-result="unsure" data-tags="pressing" data-step="pressing"`,
+		`data-album="4" data-result="unsure" data-tags="notfound" data-step="rescan"`,
+		`data-filter="tag" data-value="damaged" aria-pressed="false" title="A file fails its own integrity check: cut short, broken frames or junk data.">Damaged files <span class="n">1</span>`,
+		`data-filter="step" data-value="pressing"`,
+		`<span class="shown">4</span> of 4 shown`,
+	} {
+		if !strings.Contains(body, s) {
+			t.Fatalf("page lacks %s", s)
+		}
+	}
+	for _, s := range []string{`data-value="recording"`, `data-value="other"`, `data-value="boundary"`} {
+		if strings.Contains(body, s) {
+			t.Fatalf("chip for a problem no album has: %s", s)
+		}
+	}
+	// Searching works on the lower-cased names, escaped.
+	if !strings.Contains(body, `data-name="lab &#34;lanterns&#34; &lt;i&gt; – look only"`) {
+		t.Fatal("search name")
+	}
+}
+
+// With nothing to look at the page says so and has no filters.
+func TestPageNothingToDo(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	body := string(Page(state.Data{Albums: map[int64]state.AlbumRecord{1: {Result: "pass", CheckedAt: now}}}, now))
+	if !strings.Contains(body, "Nothing to look at") || strings.Contains(body, `class="bar"`) || strings.Count(body, "<script>") != 1 {
+		t.Fatalf("%s", body)
+	}
+}
+
+func TestNum(t *testing.T) {
+	for n, want := range map[int]string{0: "0", 999: "999", 1000: "1,000", 1510: "1,510", 1234567: "1,234,567", -5: "-5"} {
+		if got := num(n); got != want {
+			t.Fatalf("%d: %q", n, got)
+		}
+	}
+}

@@ -75,7 +75,7 @@ func pageData(now time.Time) state.Data {
 	}
 	return state.Data{
 		Albums: map[int64]state.AlbumRecord{
-			1: rec(state.AlbumRecord{Name: `<script>alert(1)</script>`, Result: "fail", Writable: true, Reason: state.ReasonImport, Why: `files: 01 - "x" <b>.flac: damaged frame after 4 s`}),
+			1: rec(state.AlbumRecord{Name: `<script>alert(1)</script>`, Result: "fail", Writable: true, Reason: state.ReasonImport, Why: `files: 1 of 3 files damaged, 01 - "x" <b>.flac: damaged frame after 4 s`}),
 			2: rec(state.AlbumRecord{Name: "Look Only", Result: "fail", Reason: state.ReasonSweep, Why: "shape: 1 of 9 tracks has the wrong length"}),
 			3: rec(state.AlbumRecord{Name: "Other Pressing", Result: "unsure", Reason: state.ReasonAdopted, PressingID: 19002, PressingLabel: `Small Hours (2025, XW, "Deluxe" <b>, 3 tracks)`, Why: "files fit another pressing: ..."}),
 			4: rec(state.AlbumRecord{Name: "Not Found", Result: "unsure", Reason: state.ReasonSweep, Why: "files: couldn't find the files"}),
@@ -85,7 +85,7 @@ func pageData(now time.Time) state.Data {
 	}
 }
 
-var cellRe = regexp.MustCompile(`(?s)<td class="act"[^>]*data-album="(\d+)"[^>]*>(.*?)</td>`)
+var cellRe = regexp.MustCompile(`(?s)<div class="act"[^>]*data-album="(\d+)"[^>]*>(.*?)<span class="st" role="status"></span></div>`)
 
 // cells maps album id to its actions cell.
 func cells(page string) map[string]string {
@@ -115,7 +115,7 @@ func TestPageActions(t *testing.T) {
 	if !has("1", `data-act="turndown"`) || !has("1", `data-act="search"`) || !has("1", `data-act="rescan"`) || !has("1", `data-act="recheck"`) {
 		t.Fatalf("writable fail: %s", c["1"])
 	}
-	if !has("1", `data-artist="42"`) || !has("1", `data-why="files: 01 - &#34;x&#34; &lt;b&gt;.flac: damaged frame after 4 s"`) {
+	if !has("1", `data-artist="42"`) || !has("1", `data-why="files: 1 of 3 files damaged, 01 - &#34;x&#34; &lt;b&gt;.flac: damaged frame after 4 s"`) {
 		t.Fatalf("cell data: %s", c["1"])
 	}
 	if has("2", `data-act="turndown"`) || has("2", `data-act="search"`) || !has("2", `class="advice"`) {
@@ -192,20 +192,23 @@ func TestPageScriptAgainstFakeBridge(t *testing.T) {
 	t.Logf("%s", out)
 }
 
-// Unsure comes first (0.10.1): a dozen albums, most with a one-press fix,
-// were buried under a hundred-odd fails (seen live on 1.3.13).
-func TestPageUnsureBeforeFailed(t *testing.T) {
+// Quick fixes first, then unsure, then fails (0.10.1 put unsure first: a
+// dozen albums, most with a one-press fix, were buried under a hundred-odd
+// fails, seen live on 1.3.13). Newest first within each.
+func TestPageQuickFixesFirst(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	d := state.Data{Albums: map[int64]state.AlbumRecord{
 		1: {Artist: "A", Name: "Fails", Result: "fail", Why: "x", CheckedAt: now},
-		2: {Artist: "A", Name: "Doubts", Result: "unsure", Why: "y", CheckedAt: now},
+		2: {Artist: "A", Name: "Doubts", Result: "unsure", Why: "y", CheckedAt: now.Add(-time.Hour)},
+		3: {Artist: "A", Name: "Pressed", Result: "fail", Why: "files fit another pressing: P", PressingID: 7, CheckedAt: now.Add(-2 * time.Hour)},
+		4: {Artist: "A", Name: "Newer Doubts", Result: "unsure", Why: "y", CheckedAt: now},
 	}}
 	body := string(Page(d, now))
-	u, f := strings.Index(body, "<h2>Unsure (1)</h2>"), strings.Index(body, "<h2>Failed (1)</h2>")
-	if u < 0 || f < 0 || u > f {
-		t.Fatalf("unsure at %d, failed at %d", u, f)
+	var at []int
+	for _, name := range []string{"Pressed", "Newer Doubts", ">Doubts", "Fails"} {
+		at = append(at, strings.Index(body, name))
 	}
-	if i := strings.Index(body, "Doubts"); i < u || i > f {
-		t.Fatalf("unsure row outside its section: %d", i)
+	if !slices.IsSorted(at) || at[0] < 0 {
+		t.Fatalf("order: %v", at)
 	}
 }

@@ -324,8 +324,11 @@ func TestImportsGoBeforeTheSummary(t *testing.T) {
 	}
 }
 
+// cardLinkRe is HolyArrs' widget link rule (validate.go linkRe at 1.3.17).
+var cardLinkRe = regexp.MustCompile(`^/[a-z0-9][a-z0-9/_\-?=&.]*$`)
+
 // cardRules are HolyArrs' widget checks (plugins/hooks/validate.go CheckCard
-// at 1.3.6).
+// at 1.3.6, links at 1.3.17).
 func cardRules(t *testing.T, c holyarrs.Card) {
 	t.Helper()
 	text := func(s string, need bool) {
@@ -340,7 +343,7 @@ func cardRules(t *testing.T, c holyarrs.Card) {
 	for _, r := range c.Rows {
 		text(r.Text, true)
 		text(r.Sub, false)
-		if r.Link != "" || r.TitleID < 0 {
+		if r.TitleID < 0 || (r.Link != "" && (!cardLinkRe.MatchString(r.Link) || strings.Contains(r.Link, "..") || strings.HasPrefix(r.Link, "/api"))) {
 			t.Fatalf("row %+v", r)
 		}
 	}
@@ -359,11 +362,24 @@ func TestWidget(t *testing.T) {
 		t.Fatal(err)
 	}
 	cardRules(t, c)
-	if c.Rows[0].Text != "30 albums checked: 10 pass, 10 fail, 10 unsure" || c.Rows[1].Text != "Library sweep not started yet" || len(c.Rows) != 2+widgetFails {
-		t.Fatalf("%+v", c.Rows[:2])
+	want := []string{"20 albums to look at: 10 unsure, 10 failed", "Other 20", "Library sweep not started yet"}
+	if len(c.Rows) != len(want)+widgetLatest {
+		t.Fatalf("%d rows: %+v", len(c.Rows), c.Rows)
 	}
-	if c.Rows[2].Text != "Lab Lanterns – Album 9427" || c.Rows[2].TitleID != 42 {
-		t.Fatalf("newest fail first: %+v", c.Rows[2])
+	for i, w := range want {
+		if c.Rows[i].Text != w {
+			t.Fatalf("row %d: %+v", i, c.Rows[i])
+		}
+	}
+	if c.Rows[0].Link != "/plugins/music-checks/findings" || c.Rows[0].Sub != "30 albums checked, 10 pass. Open the Music checks page to filter and fix them." {
+		t.Fatalf("head row %+v", c.Rows[0])
+	}
+	// Latest findings, newest first, each opening its album.
+	if r := c.Rows[3]; r.Text != "Lab Lanterns – Album 9429" || r.TitleID != 42 || r.Link != "/library/42/albums/9429" || !strings.HasPrefix(r.Sub, "Unsure · ") {
+		t.Fatalf("newest finding first: %+v", r)
+	}
+	if r := c.Rows[4]; r.Text != "Lab Lanterns – Album 9427" || !strings.HasPrefix(r.Sub, "Failed · ") {
+		t.Fatalf("then the next: %+v", r)
 	}
 	// Not re-sent until something changes, and then not more than every gap.
 	g.r.Step(context.Background())
@@ -421,7 +437,7 @@ func TestPageServedEscaped(t *testing.T) {
 	}
 	body := string(a.Data.Body)
 	// The page's own script is the only <script>; the library's is text.
-	if strings.Contains(body, "<script>alert") || strings.Count(body, "<script>") > 1 || !strings.Contains(body, "&lt;script&gt;") || !strings.Contains(body, "Unsure (1)") || !strings.Contains(body, "Failed (1)") {
+	if strings.Contains(body, "<script>alert") || strings.Count(body, "<script>") > 1 || !strings.Contains(body, "&lt;script&gt;") || !strings.Contains(body, `data-result="unsure"`) || !strings.Contains(body, `data-result="fail"`) {
 		t.Fatalf("page:\n%s", body)
 	}
 	if !strings.HasPrefix(body, "<!doctype html>") || len(a.Data.Body) > 16<<20 {

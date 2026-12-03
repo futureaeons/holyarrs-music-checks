@@ -30,13 +30,26 @@ class El {
     this.children = [];
     this.text = null;
     this.disabled = "disabled" in attrs;
+    this.hidden = "hidden" in attrs;
+    this.value = attrs.value || "";
     this._cls = new Set((attrs.class || "").split(/\s+/).filter(Boolean));
     const me = this;
-    this.classList = { add: (c) => me._cls.add(c), remove: (c) => me._cls.delete(c), contains: (c) => me._cls.has(c) };
+    this.classList = {
+      add: (c) => me._cls.add(c), remove: (c) => me._cls.delete(c), contains: (c) => me._cls.has(c),
+      toggle: (c, force) => { const on = force === undefined ? !me._cls.has(c) : !!force; if (on) me._cls.add(c); else me._cls.delete(c); return on; },
+    };
     this.dataset = {};
     for (const k in attrs) {
       if (k.startsWith("data-")) this.dataset[k.slice(5).replace(/-([a-z])/g, (m, c) => c.toUpperCase())] = attrs[k];
     }
+  }
+  getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  appendChild(el) {
+    if (el.parentNode) el.parentNode.children = el.parentNode.children.filter((c) => c !== el);
+    el.parentNode = this;
+    this.children.push(el);
+    return el;
   }
   get className() { return [...this._cls].join(" "); }
   set className(v) { this._cls = new Set(String(v).split(/\s+/).filter(Boolean)); }
@@ -70,7 +83,7 @@ function parse(src) {
   const scripts = [];
   let cur = root;
   let last = 0;
-  const re = /<!--[\s\S]*?-->|<!doctype[^>]*>|<\/([a-z0-9]+)\s*>|<([a-z0-9]+)((?:\s+[a-z-]+(?:="[^"]*")?)*)\s*\/?>/gi;
+  const re = /<!--[\s\S]*?-->|<!doctype[^>]*>|<\/([a-z0-9]+)\s*>|<([a-z0-9]+)((?:\s+[a-z-]+(?:="[^"]*")?)*)\s*(\/?)>/gi;
   let m;
   while ((m = re.exec(src))) {
     if (m.index > last) cur.children.push(decode(src.slice(last, m.index)));
@@ -96,7 +109,7 @@ function parse(src) {
       re.lastIndex = last;
       continue;
     }
-    if (!VOID.has(tag)) cur = el;
+    if (!VOID.has(tag) && !m[4]) cur = el;
   }
   if (cur !== root) throw new Error("unclosed <" + cur.tagName + ">");
   return { root, scripts };
@@ -128,16 +141,24 @@ function load() {
   vm.createContext(ctx);
   vm.runInContext(scripts[0], ctx);
   env.click = (b) => { for (const f of env.listeners.document.click || []) f({ target: b }); };
+  env.fire = (type, target, extra = {}) => { for (const f of env.listeners.document[type] || []) f(Object.assign({ target, preventDefault() {} }, extra)); };
+  env.q = root.querySelector(".q");
+  env.type = (text) => { env.q.value = text; env.fire("input", env.q); };
+  env.visible = () => root.querySelectorAll(".row").filter((r) => !r.hidden).map((r) => Number(r.dataset.album));
+  // result: the segment, not the totals tile above it
+  env.chip = (k, v) => root.querySelectorAll("[data-filter]").find((b) => b.dataset.filter === k && b.dataset.value === v && (k !== "result" || b.getAttribute("role") === "radio"));
+  env.count = (k, v) => { const n = env.chip(k, v).querySelector(".n"); return n ? Number(n.textContent) : null; };
+  env.order = () => root.querySelector(".list").children.filter((c) => typeof c !== "string").map((r) => Number(r.dataset.album));
   env.deliver = (data, source = parent) => { for (const f of env.listeners.window.message || []) f({ source, origin: "null", data }); };
   env.reply = (status, body, i = env.posted.length - 1) => env.deliver({ id: env.posted[i].id, status, body });
   env.advance = (ms) => {
     env.now += ms;
     for (const t of env.timers) if (t.f && t.at <= env.now) { const f = t.f; t.f = null; f(); }
   };
-  env.cell = (album) => root.querySelectorAll("td").find((c) => c.matches("td.act") && c.dataset.album === String(album));
+  env.cell = (album) => root.querySelectorAll(".act").find((c) => c.dataset.album === String(album));
   env.btn = (album, act) => env.cell(album).querySelectorAll("button").find((b) => b.dataset.act === act);
   env.st = (album) => env.cell(album).querySelector(".st");
-  env.row = (album) => env.cell(album).closest("tr");
+  env.row = (album) => env.cell(album).closest(".row");
   return env;
 }
 const flush = async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r)); };
@@ -188,7 +209,8 @@ const scenarios = {
     const p = load();
     const b = p.btn(3, "pressing");
     const label = b.textContent;
-    check(/Small Hours \(2025, XW, "Deluxe" <b>, 3 tracks\)/.test(label), "label " + label);
+    check(label === "Use this pressing", "label " + label);
+    check(/Small Hours \(2025, XW, "Deluxe" <b>, 3 tracks\)/.test(b.attrs.title || ""), "title " + b.attrs.title);
     p.click(b);
     check(p.posted.length === 0, "first press sent a call");
     check(/^Confirm/.test(b.textContent), "armed label " + b.textContent);
@@ -223,7 +245,7 @@ const scenarios = {
     p.click(b);
     const m = p.posted[1];
     check(m && m.method === "POST" && m.path === "/api/v1/releases/8/turn-down", "call " + JSON.stringify(m));
-    check(m && m.body && m.body.reason === 'Music Checks: files: 01 - "x" <b>.flac: damaged frame after 4 s', "reason " + JSON.stringify(m && m.body));
+    check(m && m.body && m.body.reason === 'Music Checks: files: 1 of 3 files damaged, 01 - "x" <b>.flac: damaged frame after 4 s', "reason " + JSON.stringify(m && m.body));
     p.reply(200, { id: 8, state: "turned_down" });
     await flush();
     check(/turned down/.test(p.st(1).textContent) && b.disabled, "ok " + p.st(1).textContent);
@@ -285,9 +307,70 @@ const scenarios = {
     await flush();
     check(!p.row(1).classList.contains("actioned"), "late answer acted on");
   },
+  async "filters: all rows at first, result tiles and segments, counts follow"() {
+    const p = load();
+    check(same(p.visible().sort(), [1, 2, 3, 4]), "start " + p.visible());
+    p.click(p.chip("result", "unsure").querySelector(".n") || p.chip("result", "unsure"));
+    check(same(p.visible().sort(), [3, 4]), "unsure " + p.visible());
+    check(p.chip("result", "unsure").getAttribute("aria-checked") === "true", "segment checked");
+    // problem counts follow the result filter
+    check(p.count("tag", "damaged") === 0 && p.count("tag", "pressing") === 1, "tag counts " + p.count("tag", "damaged") + " " + p.count("tag", "pressing"));
+    check(p.chip("tag", "damaged").classList.contains("zero"), "zero chip faded");
+    const tile = p.root.querySelectorAll("button").find((b) => b.matches(".stat") && b.dataset.value === "fail");
+    p.click(tile);
+    check(same(p.visible().sort(), [1, 2]) && tile.getAttribute("aria-pressed") === "true", "fail tile " + p.visible());
+    p.click(tile); // pressing the shown tile again: back to all
+    check(p.visible().length === 4 && tile.getAttribute("aria-pressed") === "false", "tile toggles back");
+    check(p.posted.length === 0 && p.images.length === 0, "a filter sent something");
+  },
+  async "filters: problem chips OR together, steps AND with them, clear resets"() {
+    const p = load();
+    const clear = p.root.querySelector(".clear");
+    check(clear.hidden, "clear shown with no filter");
+    p.click(p.chip("tag", "damaged"));
+    check(same(p.visible(), [1]) && !clear.hidden, "damaged " + p.visible());
+    check(p.chip("tag", "damaged").getAttribute("aria-pressed") === "true", "chip pressed");
+    p.click(p.chip("tag", "length"));
+    check(same(p.visible().sort(), [1, 2]), "damaged or length " + p.visible());
+    check(p.count("step", "source") === 1 && p.count("step", "replace") === 1, "step counts under tags");
+    p.click(p.chip("step", "source"));
+    check(same(p.visible(), [2]), "and step " + p.visible());
+    p.type("nothing like it");
+    check(p.visible().length === 0 && !p.root.querySelector(".empty").hidden, "empty state");
+    check(p.root.querySelector(".shown").textContent === "0", "shown count");
+    p.click(clear);
+    check(p.visible().length === 4 && p.q.value === "" && clear.hidden && p.root.querySelector(".empty").hidden, "cleared");
+    check(p.chip("tag", "damaged").getAttribute("aria-pressed") === "false", "chip released");
+  },
+  async "filters: search by artist or album, case-insensitive; Escape clears"() {
+    const p = load();
+    p.type("  LOOK only ");
+    check(same(p.visible(), [2]), "search " + p.visible());
+    p.type("<script>");
+    check(same(p.visible(), [1]), "markup in a name is just text " + p.visible());
+    p.fire("keydown", p.q, { key: "Escape" });
+    check(p.visible().length === 4 && p.q.value === "", "escape");
+  },
+  async "order: quick fixes first, then newest or artist"() {
+    const p = load();
+    const first = p.order();
+    check(first[0] === 3, "pressing fix first " + first);
+    const sort = p.root.querySelector(".sort");
+    sort.value = "artist";
+    p.fire("change", sort);
+    const names = p.order().map((id) => p.root.querySelectorAll(".row").find((r) => r.dataset.album === String(id)).dataset.name);
+    check(same(names, names.slice().sort((a, b) => a.localeCompare(b))), "artist order " + names);
+    sort.value = "suggested";
+    p.fire("change", sort);
+    check(same(p.order(), first), "back to suggested " + p.order());
+    // buttons still work after a re-order
+    p.click(p.btn(1, "rescan"));
+    check(p.posted.length === 1 && p.posted[0].path === "/api/v1/titles/42/rescan", "rescan after sort");
+  },
   async "a click outside the buttons does nothing"() {
     const p = load();
     p.click(p.cell(1));
+    p.click(p.row(1));
     p.click(p.root);
     check(p.posted.length === 0 && p.images.length === 0, "something was sent");
   },
