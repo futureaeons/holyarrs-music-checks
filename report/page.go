@@ -153,16 +153,12 @@ const pageMax = 5000
 // system's light or dark.
 func Page(d state.Data, now time.Time) []byte {
 	fs, n := findings(d)
-	slices.SortFunc(fs, suggested)
-	queued := map[int64]bool{} // a Re-check waits for these
-	for _, j := range d.Queue {
-		if j.Force {
-			queued[j.AlbumID] = true
-		}
-	}
-	if c := d.Current; c != nil && c.Force {
-		queued[c.AlbumID] = true
-	}
+	pend := pendingOf(d)
+	// Pending cards (their fix is in, a Re-check waits) go after the fixes
+	// still to do, in the same order among themselves.
+	slices.SortStableFunc(fs, func(a, b state.Album) int {
+		return cmp.Or(cmp.Compare(btoi(pend[a.ID] != ""), btoi(pend[b.ID] != "")), suggested(a, b))
+	})
 	pc := problemCounts(fs)
 	sc := map[string]int{}
 	for _, a := range fs {
@@ -182,7 +178,17 @@ func Page(d state.Data, now time.Time) []byte {
 			sub = append(sub, fmt.Sprintf("library sweep pass %d, artist %s of %s", sw.Pass, num(sw.ArtistPos+1), num(len(sw.Artists))))
 		}
 	}
-	fmt.Fprintf(&b, `<header class="top"><h1>Music checks</h1><p class="sub">%s</p></header>`, html.EscapeString(strings.Join(sub, " · ")))
+	pn := ""
+	if len(pend) > 0 {
+		word := "re-checks"
+		if len(pend) == 1 {
+			word = "re-check"
+		}
+		pn = fmt.Sprintf(`<p class="pending-n">%d %s pending</p>`, len(pend), word)
+	}
+	// .since is filled by the script after it reloads itself: what finished
+	// since the owner pressed.
+	fmt.Fprintf(&b, `<header class="top"><h1>Music checks</h1><p class="sub">%s</p>%s<p class="since" role="status" hidden></p></header>`, html.EscapeString(strings.Join(sub, " · ")), pn)
 	b.WriteString(`<div class="stats">`)
 	fmt.Fprintf(&b, `<div class="stat"><span class="big">%s</span><span class="lbl"><span class="dot ok"></span>Pass</span></div>`, num(n["pass"]))
 	fmt.Fprintf(&b, `<button type="button" class="stat" data-filter="result" data-value="unsure" aria-pressed="false" title="Show only unsure albums"><span class="big">%s</span><span class="lbl"><span class="dot wait"></span>Unsure</span></button>`, num(n["unsure"]))
@@ -224,7 +230,7 @@ func Page(d state.Data, now time.Time) []byte {
 		// The findings.
 		b.WriteString(`<div class="list">`)
 		for _, a := range fs[:min(len(fs), pageMax)] {
-			row(&b, a, queued[a.ID])
+			row(&b, a, pend[a.ID])
 		}
 		b.WriteString(`</div><div class="none empty" hidden><h2>No matches</h2><p>No album fits these filters. <button type="button" class="clear" data-filter="clear">Clear filters</button></p></div>`)
 		if len(fs) > pageMax {
@@ -233,13 +239,14 @@ func Page(d state.Data, now time.Time) []byte {
 	}
 	b.WriteString(`<footer class="notes"><p>Unsure albums are never messaged. Identity is not checked for M4A, Opus and APE files (no decoder in the sandbox).</p>` +
 		`<p>The buttons act in HolyArrs through the plugin and need your own permission too; nothing happens until you press one. ` +
-		`Use pressing and Turn down ask for a second press. Search finds releases but never grabs. Re-check works for 10 minutes after this page opens.</p></footer>`)
+		`The buttons that change what HolyArrs picks ask for a second press, and the search never grabs. While a re-check is pending the page updates itself every 30 seconds, for up to 9 minutes after it was opened.</p></footer>`)
 	b.WriteString("<script>" + pageScript + "</script></body></html>")
 	return b.Bytes()
 }
 
 // row writes one finding's card.
-func row(b *bytes.Buffer, a state.Album, queued bool) {
+// pending is "" or why its fix buttons are held back (see pendingOf).
+func row(b *bytes.Buffer, a state.Album, pending string) {
 	tags := ProblemsOf(a)
 	step := StepOf(a)
 	artist, name := a.Artist, a.Name
@@ -253,9 +260,13 @@ func row(b *bytes.Buffer, a state.Album, queued bool) {
 	if a.Result == "fail" {
 		tone = "fail"
 	}
-	fmt.Fprintf(b, `<article class="row %s" data-album="%d" data-result="%s" data-tags="%s" data-step="%s" data-when="%d" data-name="%s">`,
-		tone, a.ID, html.EscapeString(a.Result), strings.Join(tags, " "), step, a.CheckedAt.Unix(),
-		html.EscapeString(strings.ToLower(artist+" – "+name)))
+	pc, pa := "", ""
+	if pending != "" {
+		pc, pa = " pending", ` data-pending="1"`
+	}
+	fmt.Fprintf(b, `<article class="row %s%s" data-album="%d" data-result="%s" data-tags="%s" data-step="%s" data-when="%d" data-name="%s"%s>`,
+		tone, pc, a.ID, html.EscapeString(a.Result), strings.Join(tags, " "), step, a.CheckedAt.Unix(),
+		html.EscapeString(strings.ToLower(artist+" – "+name)), pa)
 	fmt.Fprintf(b, `<div class="body"><div class="head"><span class="pill %s"><span class="dot"></span>%s</span><h3><span class="album">%s</span> <span class="by">%s</span></h3></div>`,
 		tone, resultWord(a.Result), html.EscapeString(name), html.EscapeString(artist))
 	b.WriteString(`<ul class="tags">`)
@@ -275,21 +286,50 @@ func row(b *bytes.Buffer, a state.Album, queued bool) {
 		meta = append(meta, "look-only folder")
 	}
 	fmt.Fprintf(b, `<p class="meta">%s</p></div>`, html.EscapeString(strings.Join(meta, " · ")))
-	b.WriteString(actionsCell(a, queued))
+	b.WriteString(actionsCell(a, pending))
 	b.WriteString(`</article>`)
+}
+
+// pendingOf maps each album with a Re-check the owner pressed (forced) that
+// hasn't run yet to what the card says instead of its buttons: pressing
+// a fix again then would only repeat it (seen live: 8 of 10 presses on
+// albums whose fix was already in).
+func pendingOf(d state.Data) map[int64]string {
+	out := map[int64]string{}
+	for _, j := range d.Queue {
+		if !j.Force || j.AlbumID <= 0 {
+			continue
+		}
+		if !j.WaitLinks.IsZero() {
+			out[j.AlbumID] = "Fix sent. Re-check queued: it runs once HolyArrs has linked the files."
+		} else {
+			out[j.AlbumID] = "Re-check queued."
+		}
+	}
+	if c := d.Current; c != nil && c.Force && c.AlbumID > 0 {
+		out[c.AlbumID] = "Checking now."
+	}
+	return out
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // actionsCell is a finding's actions: its recommended steps as buttons in
 // order (a one-press pressing fix stands out), the data the script needs,
-// and a status line.
-func actionsCell(a state.Album, queued bool) string {
+// and a status line. A pending card shows why instead of buttons.
+func actionsCell(a state.Album, pending string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, `<div class="act" data-album="%d" data-artist="%d"`, a.ID, a.ArtistID)
 	if a.PressingID > 0 {
 		fmt.Fprintf(&b, ` data-pressing="%d"`, a.PressingID)
 	}
 	fmt.Fprintf(&b, ` data-why="%s">`, html.EscapeString(why(a)))
-	if as := Recommend(a); len(as) > 0 {
+	if as := Recommend(a); len(as) > 0 && pending == "" {
 		b.WriteString(`<div class="btns">`)
 		for _, x := range as {
 			cls := "btn"
@@ -316,8 +356,8 @@ func actionsCell(a state.Album, queued bool) string {
 	if s := Advice(a); s != "" {
 		fmt.Fprintf(&b, `<p class="advice">%s</p>`, html.EscapeString(s))
 	}
-	if queued {
-		b.WriteString(`<p class="queued">Re-check queued.</p>`)
+	if pending != "" {
+		fmt.Fprintf(&b, `<p class="queued">%s</p>`, html.EscapeString(pending))
 	}
 	b.WriteString(`<span class="st" role="status"></span></div>`)
 	return b.String()
@@ -377,6 +417,7 @@ const pageCSS = `:root{--font-ui:'Geist Variable','Geist',-apple-system,BlinkMac
 	`.btn[data-armed="1"]{background:color-mix(in srgb,var(--wait) 22%,transparent);color:var(--wait-text)}` +
 	`.btn:disabled{opacity:var(--disabled-opacity);cursor:not-allowed}.btn.done{opacity:.6;cursor:default}` +
 	`.advice,.queued{color:var(--text-muted);font:500 12px/1.35 var(--font-ui)}.queued{color:var(--info-text)}` +
+	`.pending-n,.since{margin:6px 0 0;font:500 13px/1.4 var(--font-ui);color:var(--info-text)}.row.pending .tags{opacity:.6}.row.rechecked{box-shadow:inset 0 0 0 2px var(--info-text)}` +
 	`.st{display:block;color:var(--text-muted);font:500 12px/1.35 var(--font-ui)}.st:empty{display:none}.st.err{color:var(--fail-text)}.st.ok{color:var(--ok-text)}` +
 	`.none{margin-top:24px;padding:32px 16px;border-radius:16px;background:var(--surface-2);text-align:center}.none h2{font:600 19px/1.25 var(--font-display)}.none p{margin-top:6px;color:var(--text-muted)}` +
 	`.note,.notes p{color:var(--text-muted);font:500 12px/1.4 var(--font-ui)}.notes{display:grid;gap:6px;margin-top:24px;padding-top:16px;border-top:1px solid var(--line)}` +

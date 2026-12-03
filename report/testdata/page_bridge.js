@@ -116,10 +116,13 @@ function parse(src) {
 }
 
 // ---- one fresh page with a fake parent ----
-function load() {
+// hash: the frame's address hash at load (the page keeps its state there
+// across its own reloads); now: the clock at load.
+function load(hash = "", now = 1_000_000) {
   const { root, scripts } = parse(html);
   if (scripts.length !== 1) throw new Error("want 1 script, got " + scripts.length);
-  const env = { now: 1_000_000, timers: [], posted: [], images: [], listeners: { window: {}, document: {} }, root };
+  const env = { now, timers: [], posted: [], images: [], listeners: { window: {}, document: {} }, root, reloads: [], scrolled: null };
+  const location = { hash, reload() { env.reloads.push(location.hash); } };
   const parent = {
     postMessage(m, origin) {
       if (origin !== "*") throw new Error("postMessage target " + origin);
@@ -130,7 +133,8 @@ function load() {
   const on = (where) => (t, f) => { (env.listeners[where][t] = env.listeners[where][t] || []).push(f); };
   class Img { set src(v) { this._src = v; env.images.push(this); } get src() { return this._src; } }
   const ctx = {
-    window: { parent, addEventListener: on("window") },
+    window: { parent, addEventListener: on("window"), location, scrollY: 0, scrollTo: (x, y) => { env.scrolled = y; } },
+    location,
     document: { addEventListener: on("document"), querySelectorAll: (s) => root.querySelectorAll(s), querySelector: (s) => root.querySelector(s) },
     Image: Img,
     setTimeout: (f, ms) => { env.timers.push({ f, at: env.now + ms }); return env.timers.length; },
@@ -159,6 +163,10 @@ function load() {
   env.btn = (album, act) => env.cell(album).querySelectorAll("button").find((b) => b.dataset.act === act);
   env.st = (album) => env.cell(album).querySelector(".st");
   env.row = (album) => env.cell(album).closest(".row");
+  env.article = (album) => root.querySelectorAll(".row").find((r) => r.dataset.album === String(album));
+  // state: what the page saved in its hash for the next load
+  env.state = (h) => JSON.parse(decodeURIComponent(String(h).replace(/^#mc=/, "")));
+  env.since = () => root.querySelector(".since");
   return env;
 }
 const flush = async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r)); };
@@ -326,12 +334,12 @@ const scenarios = {
     // HolyArrs sends Cross-Origin-Resource-Policy: same-origin and the
     // sandboxed frame has an opaque origin, so a queued Re-check still
     // fires onerror: say it was sent, neutrally, and don't offer a repeat.
-    const b4 = p.btn(4, "recheck");
-    p.click(b4);
+    const b2 = p.btn(2, "recheck");
+    p.click(b2);
     p.images[1].onerror();
     await flush();
-    check(/re-check sent/.test(p.st(4).textContent) && /open this page again/.test(p.st(4).textContent), "sent " + p.st(4).textContent);
-    check(!p.st(4).classList.contains("err") && b4.disabled, "sent state");
+    check(/re-check sent/.test(p.st(2).textContent) && /open this page again/.test(p.st(2).textContent), "sent " + p.st(2).textContent);
+    check(!p.st(2).classList.contains("err") && b2.disabled, "sent state");
   },
   async "re-check: a stale page says open it again"() {
     const p = load();
@@ -418,6 +426,89 @@ const scenarios = {
     // buttons still work after a re-order
     p.click(p.btn(1, "rescan"));
     check(p.posted.length === 1 && p.posted[0].path === "/api/v1/titles/42/rescan", "rescan after sort");
+  },
+  async "pending: a card waiting for its re-check offers no fix and sorts last"() {
+    const p = load();
+    check(p.cell(4).querySelectorAll("button").length === 0, "buttons on a pending card");
+    check(/Re-check queued/.test(p.cell(4).textContent), "text " + p.cell(4).textContent);
+    check(p.article(4).dataset.pending === "1", "not marked");
+    const o = p.order();
+    check(o[o.length - 1] === 4, "order " + o);
+  },
+  async "refresh: reloads every 30 s while a re-check is pending, keeping filters, order and open time"() {
+    const p = load();
+    p.click(p.chip("result", "unsure"));
+    const sort = p.root.querySelector(".sort");
+    sort.value = "artist";
+    p.fire("change", sort);
+    p.type("lab");
+    p.advance(29000);
+    check(p.reloads.length === 0, "too early");
+    p.advance(1000);
+    check(p.reloads.length === 1, "reloads " + p.reloads.length);
+    const st = p.state(p.reloads[0]);
+    check(st.t === 1_000_000 && st.r === "unsure" && st.s === "artist" && st.q === "lab" && same(st.w, [4]), "state " + JSON.stringify(st));
+  },
+  async "refresh: nothing pending, no reload"() {
+    const p = load("#mc=" + encodeURIComponent(JSON.stringify({ t: 1_000_000, w: [] })));
+    // 4 is still pending in the page: it is watched even if the hash had none.
+    p.advance(30000);
+    check(p.reloads.length === 1, "pending card not watched");
+  },
+  async "refresh: never while a button waits for its second press or an answer"() {
+    const p = load();
+    p.click(p.btn(3, "pressing")); // armed for 15 s
+    p.advance(30000);
+    check(p.reloads.length === 0, "reloaded with a press armed? " + p.reloads.length);
+    p.advance(30000); // disarmed at 15 s; next tick reloads
+    check(p.reloads.length === 1, "after disarm " + p.reloads.length);
+    const q = load();
+    q.click(q.btn(1, "rescan")); // waits for the bridge
+    q.advance(30000);
+    check(q.reloads.length === 0, "reloaded mid-call");
+  },
+  async "refresh: a pressed fix is watched too"() {
+    const p = load();
+    p.click(p.btn(1, "rescan"));
+    p.reply(202, { job_id: 7 });
+    await flush();
+    p.images[0].onerror();
+    await flush();
+    p.advance(30000);
+    check(p.reloads.length === 1 && same(p.state(p.reloads[0]).w.sort(), [1, 4]), "w " + (p.reloads[0] && JSON.stringify(p.state(p.reloads[0]))));
+  },
+  async "refresh: stops before the page's address expires, and says so"() {
+    const opened = 1_000_000 - (8 * 60 + 50) * 1000; // 8 min 50 s ago
+    const p = load("#mc=" + encodeURIComponent(JSON.stringify({ t: opened, w: [4] })));
+    p.advance(30000);
+    check(p.reloads.length === 0, "reloaded an expiring page");
+    check(!p.since().hidden && /open it again/.test(p.since().textContent), "since " + p.since().textContent);
+    // and the buttons know the page is old
+    p.click(p.btn(1, "recheck"));
+    await flush();
+    check(p.images.length === 0 && /open it again/.test(p.st(1).textContent), "stale " + p.st(1).textContent);
+  },
+  async "after a reload: filters back, and what finished is told"() {
+    const h = "#mc=" + encodeURIComponent(JSON.stringify({ t: 1_000_000 - 60000, r: "unsure", tag: [], step: [], q: "", s: "artist", y: 340, w: [3, 4, 99] }));
+    const p = load(h);
+    check(same(p.visible().sort(), [3, 4]), "filter " + p.visible());
+    check(p.root.querySelector(".sort").value === "artist", "order");
+    check(p.scrolled === 340, "scroll " + p.scrolled);
+    const t = p.since().textContent;
+    // 99 is gone (passed), 3 was re-checked and is still unsure, 4 still waits
+    check(!p.since().hidden && /1 fixed/.test(t) && /1 still to look at/.test(t) && /1 still waiting/.test(t), "since " + t);
+    check(p.article(3).classList.contains("rechecked") && /re-checked: still unsure/.test(p.st(3).textContent), "row 3 " + p.st(3).textContent);
+  },
+  async "a broken hash is ignored"() {
+    for (const h of ["#mc=%7Bnot json", "#mc=" + encodeURIComponent(JSON.stringify({ t: "x", w: "y", tag: 5, r: "<b>" })), "#other"]) {
+      const p = load(h);
+      check(p.visible().length === 4, h + " visible " + p.visible());
+      check(p.since().hidden || !/fixed/.test(p.since().textContent), h + " since");
+    }
+    // an open time from the future is not believed
+    const f = load("#mc=" + encodeURIComponent(JSON.stringify({ t: 9_000_000_000, w: [] })));
+    f.advance(30000);
+    check(f.reloads.length === 1 && f.state(f.reloads[0]).t === 1_000_000, "future t " + (f.reloads[0] && f.state(f.reloads[0]).t));
   },
   async "a click outside the buttons does nothing"() {
     const p = load();

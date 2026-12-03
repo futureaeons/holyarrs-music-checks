@@ -15,8 +15,13 @@ package report
 // grab); Rescan and re-check is the second half alone.
 //
 // The filters (result, problem, next step, name, order) only show and hide
-// the cards the plugin wrote; they keep no state between openings (the
-// frame's origin is opaque, so it has no storage).
+// the cards the plugin wrote. The frame's origin is opaque, so it has no
+// storage: while a re-check is pending (or a fix was pressed here) the page
+// reloads itself every 30 s and carries its filters, order, scroll, the
+// time it was first opened (its address dies 10 minutes after that) and
+// the albums it watches in its own address hash (#mc=...). After a reload
+// it says what finished. It never reloads while a press is armed or a call
+// is out, and stops before the address dies.
 //
 // The frame can't show alert/confirm (no allow-modals), so a button that
 // changes HolyArrs' choices asks for a second press instead. It must hold no
@@ -24,8 +29,32 @@ package report
 // testdata/page_bridge.js against the real page.
 const pageScript = `(function () {
 "use strict";
-var opened = Date.now(), seq = 0, waiting = {};
-var STALE = 9 * 60 * 1000, ARMED = 15000, NOANSWER = 30000;
+var seq = 0, waiting = {}, inflight = 0, pressed = {};
+var STALE = 9 * 60 * 1000, ARMED = 15000, NOANSWER = 30000, REFRESH = 30000;
+var saved = readHash();
+var opened = saved.t > 0 && saved.t <= Date.now() ? saved.t : Date.now();
+
+// readHash is the state the page left in its address before reloading;
+// anything malformed is dropped.
+function readHash() {
+  var out = {};
+  try {
+    var h = String(window.location && window.location.hash || "");
+    if (h.indexOf("#mc=") !== 0) return out;
+    var v = JSON.parse(decodeURIComponent(h.slice(4)));
+    if (!v || typeof v !== "object") return out;
+    if (typeof v.t === "number" && isFinite(v.t)) out.t = v.t;
+    if (v.r === "all" || v.r === "unsure" || v.r === "fail") out.r = v.r;
+    ["tag", "step"].forEach(function (k) {
+      if (Array.isArray(v[k])) out[k] = v[k].filter(function (x) { return typeof x === "string" && /^[a-z]{1,20}$/.test(x); });
+    });
+    if (typeof v.q === "string") out.q = v.q.slice(0, 200);
+    if (typeof v.s === "string") out.s = v.s;
+    if (typeof v.y === "number" && isFinite(v.y) && v.y >= 0) out.y = v.y;
+    if (Array.isArray(v.w)) out.w = v.w.filter(function (x) { return typeof x === "number" && x > 0 && x === Math.floor(x); }).slice(0, 500);
+  } catch (e) { return {}; }
+  return out;
+}
 
 window.addEventListener("message", function (e) {
   if (e.source !== window.parent) return;
@@ -206,7 +235,7 @@ var orders = {
   newest: function (a, b) { return newest(a, b); },
   artist: function (a, b) { return String(a.dataset.name).localeCompare(String(b.dataset.name)) || newest(a, b); }
 };
-function rank(r) { return r.dataset.step === "pressing" ? 0 : r.dataset.result === "unsure" ? 1 : 2; }
+function rank(r) { return (r.dataset.pending === "1" ? 3 : 0) + (r.dataset.step === "pressing" ? 0 : r.dataset.result === "unsure" ? 1 : 2); }
 function newest(a, b) { return Number(b.dataset.when) - Number(a.dataset.when) || Number(a.dataset.album) - Number(b.dataset.album); }
 function sortBy(how) {
   if (!list || !orders[how]) return;
@@ -261,13 +290,76 @@ document.addEventListener("click", function (e) {
   }
   disarm(b);
   busy(b, st, "working");
+  inflight++;
   run[act](d, b, st).then(function (x) {
+    inflight--;
     show(st, x);
     if (!x.ok && !x.done) { b.disabled = false; return; }
     b.classList.add("done");
     var row = b.closest(".row");
     if (row) row.classList.add("actioned");
+    if (x.ok && Number(d.album) > 0) pressed[Number(d.album)] = true;
   });
 });
+
+// ---- keeping up with pending re-checks ----
+var since = document.querySelector(".since");
+function say(text) {
+  if (!since) return;
+  since.textContent = since.textContent ? since.textContent + " " + text : text;
+  since.hidden = false;
+}
+// watched: albums whose result is on its way (pending cards, fixes pressed here).
+function watched() {
+  var w = {};
+  rows.forEach(function (r) { if (r.dataset.pending === "1") w[Number(r.dataset.album)] = true; });
+  for (var k in pressed) w[Number(k)] = true;
+  return Object.keys(w).map(Number).sort(function (a, b) { return a - b; });
+}
+function settling() {
+  if (inflight > 0 || any(waiting)) return true;
+  return Array.prototype.some.call(document.querySelectorAll("button"), function (b) { return b.dataset.armed === "1"; });
+}
+function tick() {
+  var w = watched();
+  if (!w.length) { setTimeout(tick, REFRESH); return; }
+  if (Date.now() - opened >= STALE) {
+    say("This page stops updating 9 minutes after it was opened: open it again to see newer results.");
+    return;
+  }
+  if (settling()) { setTimeout(tick, REFRESH); return; }
+  var st = {t: opened, r: f.result, tag: Object.keys(f.tag).filter(function (k) { return f.tag[k]; }),
+    step: Object.keys(f.step).filter(function (k) { return f.step[k]; }), q: f.q, s: sorter ? sorter.value : "suggested",
+    y: Number(window.scrollY) || 0, w: w};
+  var h = "#mc=" + encodeURIComponent(JSON.stringify(st));
+  try { window.history.replaceState(null, "", h); } catch (e) { window.location.hash = h; }
+  window.location.reload();
+}
+
+// Put back what the page had before it reloaded itself.
+if (saved.r) f.result = saved.r;
+(saved.tag || []).forEach(function (k) { f.tag[k] = true; });
+(saved.step || []).forEach(function (k) { f.step[k] = true; });
+if (saved.q) { f.q = saved.q; if (q) q.value = saved.q; }
+if (saved.s && orders[saved.s] && sorter) { sorter.value = saved.s; sortBy(saved.s); }
 apply();
+if (saved.y && window.scrollTo) window.scrollTo(0, saved.y);
+if (saved.w && saved.w.length) {
+  var fixed = 0, still = 0, wait = 0;
+  saved.w.forEach(function (id) {
+    var r = rows.filter(function (x) { return Number(x.dataset.album) === id; })[0];
+    if (!r) { fixed++; return; }
+    if (r.dataset.pending === "1") { wait++; return; }
+    still++;
+    r.classList.add("rechecked");
+    var s2 = r.querySelector(".st");
+    if (s2) { s2.textContent = "re-checked: still " + (r.dataset.result === "fail" ? "failed" : "unsure"); s2.className = "st"; }
+  });
+  var parts = [];
+  if (fixed) parts.push(fixed + " fixed");
+  if (still) parts.push(still + " still to look at");
+  if (wait) parts.push(wait + " still waiting");
+  if (parts.length) say("Since you pressed: " + parts.join(", ") + ".");
+}
+setTimeout(tick, REFRESH);
 })();`
