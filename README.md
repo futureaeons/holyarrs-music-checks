@@ -1,6 +1,6 @@
 # Music Checks
 
-A HolyArrs plugin that checks your music after it arrives. The checks only read your files. Its page offers one-press fixes (choose another pressing, turn a release down and search for another, rescan and re-check), and nothing happens until you press one. It never deletes or moves a file.
+A HolyArrs plugin that checks your music after it arrives, and (HolyArrs 1.3.18 or later, with your download folder) before it is imported. The checks only read your files. Its page offers one-press fixes (choose another pressing, turn a release down and search for another, rescan and re-check), and nothing happens until you press one. It never deletes or moves a file.
 
 ## What it checks
 
@@ -13,6 +13,18 @@ For each album HolyArrs imports, upgrades or finds in a Library folder, once its
 Each album ends up **pass**, **fail** or **unsure**. Unsure means the plugin could not tell, for example when the files could not be found (the sweep looks again for those on its next pass) or when they fit, or are tagged as, another pressing. It also covers an import that left audio files from the download unplaced while some of the album's tracks still have no file, even when the files that were placed are fine. It is shown, never messaged.
 
 A slow **sweep** also checks the music you already have, newest artists first, during the sweep hours. Imports always go first. An album whose files have not changed since its last check is skipped. If a music folder can't be read at all (a network share dropping out), the check waits and runs again a few minutes later instead of giving a verdict.
+
+## Before import
+
+Give it your download folder (where your download clients save) and it checks each finished music download before HolyArrs imports it, through HolyArrs' import check. It runs the same checks on only the files HolyArrs lists for that download, so other downloads in a shared folder are never read. With the downloads permission it finds the album the download is for, so lengths are checked to the millisecond, recordings with AcoustID, and other pressings are recognised.
+
+- **Damaged files or the wrong lengths**: the download is turned down and HolyArrs searches again.
+- **Unsure** (the files fit another pressing, say): the download waits in Review for you.
+- **Fine**: it imports as usual. So does a download holding only some of the tracks (HolyArrs searches for the rest itself), a film or show, and audio in a format the plugin can't verify.
+- After two turned-down downloads of one album in a week, the next bad one waits in Review instead, so a run of bad releases can't keep HolyArrs searching.
+- If it can't check a download in time (HolyArrs waits 10 minutes; the plugin answers within 9), or none of its files are in a folder the plugin may read, it tells HolyArrs it couldn't check. HolyArrs then imports it, unless you turned on *Hold downloads when it can't check them*.
+
+An import check goes ahead of any library check, which runs again afterwards. Each answer is listed on the Music checks page.
 
 ## What it tells you
 
@@ -37,14 +49,15 @@ A slow **sweep** also checks the music you already have, newest artists first, d
 | Sweep: albums an hour | 30 | 0 turns the sweep off. |
 | Sweep hours | 01-07 | `start-end` in 24-hour time, such as `22-06`, or `all`. Server clock. |
 | Send messages | on | Off: widget and page only. |
+| Check downloads before import | Check and act | *Check only, always import* checks and lists what it would have done; *Off* doesn't check downloads. Needs a download folder. |
 
 A setting it cannot read falls back to its default and is noted in the plugin's log. The log never shows the value.
 
 ## Access
 
-- **Folders**: `music` (required, read only) and `more_music` (optional second Library folder, read only).
+- **Folders**: `music` (required, read only) and `more_music` (optional second Library folder, read only); `downloads`, `more_downloads` and `other_downloads` (optional download folders, read only, for checks before import).
 - **Hosts**: `api.acoustid.org`, only when the AcoustID keys are set.
-- **Permissions**: `library.read` (albums, tracks, the artist's folder kind), `library.change` (the page's Rescan and Search buttons; it covers choosing a pressing), `downloads.releases.change` (the page's Turn down button), `alerts.webhooks.send` (messages), `pages.home-widget`, `pages.add`. The plugin itself only reads: the two `change` permissions are used only by buttons you press.
+- **Permissions**: `library.read` (albums, tracks, the artist's folder kind), `library.change` (the page's Rescan and Search buttons; it covers choosing a pressing), `downloads.read` (finds the album a download is for), `downloads.releases.change` (the page's Turn down button), `sources.import-check` (answers HolyArrs' check before import), `alerts.webhooks.send` (messages), `pages.home-widget`, `pages.add`. The plugin itself only reads: the two `change` permissions are used only by buttons you press, and an import check only answers pass, review or reject.
 - **Events**: `library.import`, `library.upgraded`, `library.adopted`.
 
 ## Notes

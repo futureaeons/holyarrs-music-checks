@@ -1,0 +1,63 @@
+{
+ "downloads": [
+  {
+   "id": 3002,
+   "state": "downloading",
+   "label": "Downloading",
+   "text": "",
+   "progress": 0.4,
+   "speed": 0,
+   "up_speed": 0,
+   "seeds": 0,
+   "peers": 0,
+   "active": true,
+   "phase": "downloading",
+   "name": "Some.Film.2025.1080p",
+   "title_id": 77,
+   "title": "Some Film",
+   "version": "Main",
+   "downloader": "SABnzbd",
+   "size": 1,
+   "updated_at": "2026-12-07T12:00:00Z",
+   "can_act": true,
+   "kind": "movie"
+  },
+  {
+   "id": 3001,
+   "state": "finished",
+   "label": "Finished",
+   "text": "",
+   "progress": 1,
+   "speed": 0,
+   "up_speed": 0,
+   "seeds": 0,
+   "peers": 0,
+   "active": false,
+   "phase": "importing",
+   "name": "Lab Lanterns - Small Hours (2025) [FLAC]",
+   "title_id": 42,
+   "title": "Lab Lanterns",
+   "year": 2025,
+   "version": "Main",
+   "downloader": "SABnzbd",
+   "protocol": "usenet",
+   "size": 1,
+   "updated_at": "2026-12-07T12:00:00Z",
+   "slot_state": "importing",
+   "can_act": true,
+   "kind": "artist",
+   "album": "Small Hours",
+   "episodes": [
+    {"slot_id": 501, "season": 1, "episode": 1, "label": "Track 01", "name": "Morning Bell", "state": "importing", "track": true},
+    {"slot_id": 502, "season": 1, "episode": 2, "label": "Track 02", "name": "Copper Wire", "state": "importing", "track": true},
+    {"slot_id": 503, "season": 1, "episode": 3, "label": "Track 03", "name": "Small Hours", "state": "importing", "track": true}
+   ],
+   "covers": "3 tracks"
+  }
+ ],
+ "totals": {},
+ "clients": [],
+ "outside_total": 0,
+ "next_cursor": "",
+ "outside_rest": 0
+}

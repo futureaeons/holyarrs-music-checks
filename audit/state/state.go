@@ -159,6 +159,63 @@ type Data struct {
 	// Summary is when the last daily sweep summary went out; it covers the
 	// sweep verdicts checked after the one before.
 	Summary time.Time `json:"summary,omitzero"`
+	// Gate is the import checks answered, oldest first, at most GateMax.
+	Gate []GateRecord `json:"gate,omitempty"`
+}
+
+// GateMax is how many import checks are remembered (the page lists them;
+// the reject cap reads the last week).
+const GateMax = 300
+
+// GateRecord is one download checked before its import, and the answer
+// HolyArrs was given.
+type GateRecord struct {
+	At         time.Time `json:"at"`
+	DownloadID int64     `json:"download_id"`
+	ReleaseID  int64     `json:"release_id,omitempty"`
+	ArtistID   int64     `json:"artist_id,omitempty"`
+	AlbumID    int64     `json:"album_id,omitempty"`
+	Artist     string    `json:"artist,omitempty"`
+	Album      string    `json:"album,omitempty"`
+	// Key ties the downloads of one album together for the reject cap:
+	// the album id when known, else the folded artist and album names.
+	Key    string `json:"key,omitempty"`
+	Result string `json:"result,omitempty"` // the check's: pass, fail, unsure ("" when it could not run)
+	// Answer is what HolyArrs was told: pass, review, reject, or error.
+	Answer string `json:"answer"`
+	// Would is the answer a check-only setting held back (it told pass).
+	Would string `json:"would,omitempty"`
+	Why   string `json:"why,omitempty"`
+	Files int    `json:"files,omitempty"` // audio files checked
+	MS    int64  `json:"ms,omitempty"`
+}
+
+// AddGate records an answered import check.
+func (s *Store) AddGate(r GateRecord) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.d.Gate = append(s.d.Gate, r)
+	if n := len(s.d.Gate); n > GateMax {
+		s.d.Gate = slices.Clone(s.d.Gate[n-GateMax:])
+	}
+	return s.saveLocked()
+}
+
+// Rejected counts the downloads of the album with key that were turned
+// down (answer reject) since t.
+func (s *Store) Rejected(key string, since time.Time) int {
+	if key == "" {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, g := range s.d.Gate {
+		if g.Key == key && g.Answer == "reject" && !g.At.Before(since) {
+			n++
+		}
+	}
+	return n
 }
 
 // Store is the open state. Safe for concurrent use.

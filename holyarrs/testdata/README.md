@@ -21,6 +21,8 @@ against real rows in a live install's event and library databases):
 | `api/tracks_*.json` | `music/routes_tracks.go` `TrackView` + `shows.EpisodeSlot`, trimmed for a plugin (`discover.TrimEpisodeSlots`): no file details. |
 | `api/library_folders.json` | `library/routes_folders.go` `FolderView`. |
 | `api/titles_brief.json` | `mediafiles/titles_brief.go` `TitleBrief` (`GET /titles?brief=1`). |
+| `api/downloads_view.json` | `downloads/routes_downloads.go` `DownloadRow` (`GET /downloads/view`, `downloads.read`) at **1.3.28**: an album download's row carries `title_id`, `kind: artist`, `album` and `episodes[]` (one per slot, `slot_id`, `track: true`); a film row beside it. |
+| `api/import_check_album.json` | `plugins/hooks/import_check.go` `ImportCheckJob` (the `payload` of a `GET /plugin-hooks/import-check` job, op `check`) at **1.3.28**, as `cmd/holyarrs/plugin_import_check.go` `importCheckJob` fills it: `artist` = the title, `tracks[]` from `importer/check_reads.go` `albumTracks` (disc defaults to 1, `seconds` rounded, no recording id), `files[]` only where they sit in a granted folder (`folder` = the manifest's folder name, `path` inside it). |
 | `api/title_42.json` | `discover/title_view.go` `TitleView` (`GET /titles/{id}`), only the fields the plugin reads plus a few neighbours; `versions[]` = `discover/title_versions.go` `VersionView` as `TrimForViewer` leaves it for a caller without Manage library (folder id and path blanked, `look_only` kept). Read at 1.3.13. |
 
 Lines captured off a real plugin's stdin replace these once the dev-mode

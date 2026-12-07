@@ -28,7 +28,11 @@ type Options struct {
 	// ExpectAll: the folder should hold the whole album (download, folder
 	// on the command line). See Shape.
 	ExpectAll bool
-	MinBytes  int64
+	// Download: the folder is a download HolyArrs is about to import (the
+	// import check). Tracks with no file in it are noted, not unsure:
+	// HolyArrs places what it can and searches again for the rest.
+	Download bool
+	MinBytes int64
 
 	AcoustID *AcoustID // nil = identity not checked
 	Identity IdentityOptions
@@ -160,10 +164,10 @@ func CheckAlbum(ctx context.Context, fsys fs.FS, loc LocateResult, album *Album,
 	}
 
 	if haveAlbum && opt.Level != LevelIntegrity {
-		sh := Shape(loc, seconds, opt.ExpectAll)
+		sh := shape(loc, seconds, opt.ExpectAll, opt.Download)
 		v.Shape = &sh
 		parts = append(parts, sh.Status)
-	} else if haveAlbum && v.Locate.NotFound > 0 {
+	} else if haveAlbum && v.Locate.NotFound > 0 && !opt.Download {
 		parts = append(parts, Unsure)
 		v.reason("%d track(s): file not found", v.Locate.NotFound)
 	}

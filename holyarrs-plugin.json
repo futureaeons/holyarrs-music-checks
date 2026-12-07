@@ -1,12 +1,13 @@
 {
   "id": "music-checks",
   "name": "Music Checks",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "author": "futureaeons",
-  "description": "Checks your music after import: every file plays to the end, track count and lengths match the album, and optionally an AcoustID match.",
-  "long_description": "Music Checks reads the files of each album HolyArrs imports, upgrades or finds in a Library folder, once the import has settled. It checks that every file decodes from start to end (FLAC, MP3, Ogg Vorbis and WAV are decoded; Opus and M4A get a container check), that the track count and each track's length match the pressing HolyArrs picked, which catches 30-second previews, missing tracks and the wrong edition (files that fit another of the album's pressings are marked unsure, naming it, not failed), and, with your AcoustID keys, that the audio is the recording HolyArrs expects. A slow sweep checks the music you already have, at night by default. Failed imports are sent through your Alerts that take Plugin messages, a few at a time and at most 15 an hour; the sweep sends one summary a day. Albums it is unsure about are never messaged. Everything is also on the Home widget and the plugin's Music checks page. The checks only read your music. On the Music checks page each finding has one-press fixes: choose the pressing the files fit (it rescans and re-checks for you), turn down the grabbed release and search for another without grabbing, or rescan and re-check. Nothing happens until you press one, each asks HolyArrs with your own permission too, and it never deletes or moves a file.",
+  "description": "Checks your music: every file plays to the end, track count and lengths match the album, and optionally an AcoustID match. Can stop bad downloads before they are imported.",
+  "long_description": "Music Checks reads the files of each album HolyArrs imports, upgrades or finds in a Library folder, once the import has settled. It checks that every file decodes from start to end (FLAC, MP3, Ogg Vorbis and WAV are decoded; Opus and M4A get a container check), that the track count and each track's length match the pressing HolyArrs picked, which catches 30-second previews, missing tracks and the wrong edition (files that fit another of the album's pressings are marked unsure, naming it, not failed), and, with your AcoustID keys, that the audio is the recording HolyArrs expects. Give it your download folder too and it checks each finished music download before HolyArrs imports it: a download with damaged files or the wrong lengths is turned down and HolyArrs searches again; one it is unsure about (it fits another pressing, say) waits in Review for you; a good one imports as usual. After two turned-down downloads of one album in a week, the next bad one waits in Review instead, so a run of bad releases can't keep HolyArrs searching. If it can't check a download in time, HolyArrs imports it anyway, unless you turn on Hold downloads when it can't check them. A slow sweep checks the music you already have, at night by default. Failed imports are sent through your Alerts that take Plugin messages, a few at a time and at most 15 an hour; the sweep sends one summary a day. Albums it is unsure about are never messaged. Everything is also on the Home widget and the plugin's Music checks page. The checks only read your music. On the Music checks page each finding has one-press fixes: choose the pressing the files fit (it rescans and re-checks for you), turn down the grabbed release and search for another without grabbing, or rescan and re-check. Nothing happens until you press one, each asks HolyArrs with your own permission too, and it never deletes or moves a file.",
   "how_it_works": [
     "Install it and pick your music Library folder (add a second one if you have it).",
+    "To check downloads before they are imported, add your download folder (where your download clients save).",
     "Optional: paste your AcoustID keys in its settings to check recordings too.",
     "Tick Plugin messages on an Alert to get messages about failed imports.",
     "Each import is checked a couple of minutes after its last file lands.",
@@ -18,14 +19,17 @@
   "repo": "https://github.com/futureaeons/holyarrs-music-checks",
   "support_email": "18419438+futureaeons@users.noreply.github.com",
   "icon_file": "icon.svg",
-  "min_app_version": "1.3.6",
+  "min_app_version": "1.3.18",
   "access": {
     "hosts": ["api.acoustid.org"],
     "folders": [
       { "name": "music", "mode": "read", "why": "Reads your music files to check them. Never writes.", "required": true },
-      { "name": "more_music", "mode": "read", "why": "Optional: a second music Library folder, checked the same way." }
+      { "name": "more_music", "mode": "read", "why": "Optional: a second music Library folder, checked the same way." },
+      { "name": "downloads", "mode": "read", "why": "Optional: the folder your download clients save into, so music downloads are checked before they are imported. Never writes." },
+      { "name": "more_downloads", "mode": "read", "why": "Optional: a second download folder (another client's), checked the same way." },
+      { "name": "other_downloads", "mode": "read", "why": "Optional: a third download folder (another client's), checked the same way." }
     ],
-    "actions": ["library.read", "library.change", "downloads.releases.change", "alerts.webhooks.send", "pages.home-widget", "pages.add"],
+    "actions": ["library.read", "library.change", "downloads.read", "downloads.releases.change", "sources.import-check", "alerts.webhooks.send", "pages.home-widget", "pages.add"],
     "events": ["library.import", "library.upgraded", "library.adopted"]
   },
   "settings": [
@@ -33,6 +37,7 @@
     { "key": "acoustid_user_key", "label": "AcoustID user key", "type": "secret", "help": "From acoustid.org/api-key. AcoustID requires it for lookups from 1 January 2027." },
     { "key": "checks", "label": "What to check", "type": "select", "options": ["Files only", "Files and track lengths", "Files, lengths and AcoustID"], "default": "Files, lengths and AcoustID", "help": "AcoustID only runs when its keys are set." },
     { "key": "trust_tags", "label": "Trust recording tags", "type": "toggle", "default": "false", "help": "A file whose MusicBrainz recording tag is the expected one passes the recording check without an AcoustID lookup." },
+    { "key": "import_check", "label": "Check downloads before import", "type": "select", "options": ["Check and act", "Check only, always import", "Off"], "default": "Check and act", "help": "Needs your download folder. Check and act: a bad download is turned down and searched again, an unsure one waits in Review. Check only: every download is imported, and the page shows what it would have done." },
     { "key": "sweep_per_hour", "label": "Sweep: albums an hour", "type": "number", "default": "30", "help": "How many albums you already have are checked an hour. 0 turns the sweep off; imports are still checked." },
     { "key": "sweep_hours", "label": "Sweep hours", "type": "text", "default": "01-07", "help": "Hours the sweep may run, start-end in 24-hour time, such as 01-07 or 22-06. all for all day. The server's clock (UTC if it has no zone)." },
     { "key": "alerts", "label": "Send messages", "type": "toggle", "default": "true", "help": "Failed imports, and a daily summary of the sweep and of albums found in a Library folder, go to Alerts that take Plugin messages. Off: widget and page only." }

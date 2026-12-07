@@ -237,11 +237,73 @@ func Page(d state.Data, now time.Time) []byte {
 			fmt.Fprintf(&b, `<p class="note">%d more not shown.</p>`, len(fs)-pageMax)
 		}
 	}
+	gateSection(&b, d)
 	b.WriteString(`<footer class="notes"><p>Unsure albums are never messaged. Identity is not checked for M4A, Opus and APE files (no decoder in the sandbox).</p>` +
 		`<p>The buttons act in HolyArrs through the plugin and need your own permission too; nothing happens until you press one. ` +
 		`The buttons that change what HolyArrs picks ask for a second press, and the search never grabs. While a re-check is pending the page updates itself every 30 seconds, for up to 9 minutes after it was opened.</p></footer>`)
 	b.WriteString("<script>" + pageScript + "</script></body></html>")
 	return b.Bytes()
+}
+
+// gateShown is how many import checks the page lists, newest first.
+const gateShown = 50
+
+// gateWords is what each answer to HolyArrs means, for the page.
+var gateWords = map[string]struct{ label, tone string }{
+	"pass":   {"Imported", "ok"},
+	"review": {"Held for you", "wait"},
+	"reject": {"Turned down", "fail"},
+	"error":  {"Not checked", ""},
+	"late":   {"Answered too late", ""},
+}
+
+// gateSection lists the downloads checked before their import: what
+// HolyArrs was told and why. Nothing when none has been checked.
+func gateSection(b *bytes.Buffer, d state.Data) {
+	if len(d.Gate) == 0 {
+		return
+	}
+	n := map[string]int{}
+	for _, g := range d.Gate {
+		n[g.Answer]++
+	}
+	fmt.Fprintf(b, `<section class="gate"><h2>Downloads checked before import</h2><p class="sub">%s</p><ul class="gl">`,
+		html.EscapeString(fmt.Sprintf("Last %d: %d imported, %d held for you, %d turned down, %d not checked",
+			len(d.Gate), n["pass"], n["review"], n["reject"], n["error"]+n["late"])))
+	for i := len(d.Gate) - 1; i >= 0 && i >= len(d.Gate)-gateShown; i-- {
+		g := d.Gate[i]
+		w, ok := gateWords[g.Answer]
+		if !ok {
+			w = gateWords["error"]
+		}
+		artist, album := g.Artist, g.Album
+		if artist == "" {
+			artist = "Unknown artist"
+		}
+		if album == "" {
+			album = fmt.Sprintf("Download %d", g.DownloadID)
+		}
+		fmt.Fprintf(b, `<li class="gi %s"><div class="head"><span class="pill %s"><span class="dot %s"></span>%s</span><h3><span class="album">%s</span> <span class="by">%s</span></h3></div>`,
+			w.tone, w.tone, w.tone, html.EscapeString(w.label), html.EscapeString(album), html.EscapeString(artist))
+		if g.Would != "" {
+			fmt.Fprintf(b, `<p class="would">Check only: would have %s it.</p>`, html.EscapeString(map[string]string{"review": "held", "reject": "turned down"}[g.Would]))
+		}
+		if g.Why != "" {
+			fmt.Fprintf(b, `<p class="gw">%s</p>`, html.EscapeString(g.Why))
+		}
+		meta := []string{g.At.Format("2 Jan 15:04")}
+		if g.Files > 0 {
+			meta = append(meta, fmt.Sprintf("%d %s", g.Files, plural(g.Files, "file", "files")))
+		}
+		if g.MS > 0 {
+			meta = append(meta, fmt.Sprintf("%.0f s", float64(g.MS)/1000))
+		}
+		if g.AlbumID > 0 && g.ArtistID > 0 {
+			meta = append(meta, fmt.Sprintf("album %d", g.AlbumID))
+		}
+		fmt.Fprintf(b, `<p class="meta">%s</p></li>`, html.EscapeString(strings.Join(meta, " · ")))
+	}
+	b.WriteString(`</ul></section>`)
 }
 
 // row writes one finding's card.
@@ -421,6 +483,9 @@ const pageCSS = `:root{--font-ui:'Geist Variable','Geist',-apple-system,BlinkMac
 	`.st{display:block;color:var(--text-muted);font:500 12px/1.35 var(--font-ui)}.st:empty{display:none}.st.err{color:var(--fail-text)}.st.ok{color:var(--ok-text)}` +
 	`.none{margin-top:24px;padding:32px 16px;border-radius:16px;background:var(--surface-2);text-align:center}.none h2{font:600 19px/1.25 var(--font-display)}.none p{margin-top:6px;color:var(--text-muted)}` +
 	`.note,.notes p{color:var(--text-muted);font:500 12px/1.4 var(--font-ui)}.notes{display:grid;gap:6px;margin-top:24px;padding-top:16px;border-top:1px solid var(--line)}` +
+	`.gate{margin-top:32px}.gate h2{font:600 19px/1.25 var(--font-display)}.gl{display:flex;flex-direction:column;gap:8px;margin-top:12px}` +
+	`.gi{padding:12px 16px 12px 19px;border-radius:12px;background:var(--surface-2);box-shadow:inset 3px 0 0 var(--line-strong)}.gi.ok{box-shadow:inset 3px 0 0 var(--ok)}.gi.wait{box-shadow:inset 3px 0 0 var(--wait)}.gi.fail{box-shadow:inset 3px 0 0 var(--fail)}` +
+	`.gi .pill{background:var(--surface-1)}.pill.ok{color:var(--ok-text)}.pill.ok .dot{background:var(--ok)}.gw{margin-top:6px;font:400 14px/1.45 var(--font-ui);overflow-wrap:anywhere}.would{margin-top:6px;color:var(--wait-text);font:500 13px/1.4 var(--font-ui)}` +
 	`@media (max-width:720px){.row{grid-template-columns:minmax(0,1fr)}.why div{grid-template-columns:minmax(0,1fr)}.btns{flex-direction:row;flex-wrap:wrap}.btns .btn{flex:1 1 auto}.facet{flex-wrap:nowrap;gap:8px}.fl{min-width:0;flex:none;width:auto}.chips{min-width:0;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-right:-16px;padding-right:16px}.chips::-webkit-scrollbar{display:none}.chip{flex:none}}` +
 	`@media (pointer:coarse){.chip,.seg button,.btn{min-height:44px}}` +
 	`@media (prefers-reduced-motion:reduce){*{transition:none!important}}` +

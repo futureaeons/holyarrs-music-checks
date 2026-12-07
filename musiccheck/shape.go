@@ -86,14 +86,25 @@ func movedBoundaries(ts []ShapeTrack) []string {
 // and one Locate couldn't find is unsure, not missing: HolyArrs knows
 // about missing tracks already.
 func Shape(loc LocateResult, seconds map[string]float64, expectAll bool) ShapeResult {
+	return shape(loc, seconds, expectAll, false)
+}
+
+// shape is Shape; absentOK (a download HolyArrs is about to import) notes
+// tracks with no file in the folder instead of counting them: HolyArrs
+// places what it can and searches again for the rest by itself.
+func shape(loc LocateResult, seconds map[string]float64, expectAll, absentOK bool) ShapeResult {
 	res := ShapeResult{Status: Pass}
-	var considered, checked, failed, unlocated, unknown, noFile int
+	var considered, checked, failed, unlocated, unknown, noFile, absent int
 	var sumA, sumE float64
 	located := map[string]bool{}
 	for _, l := range loc.Tracks {
 		t := l.Track
 		if !expectAll && !t.HasFile && t.Size == 0 {
 			noFile++
+			continue
+		}
+		if l.Path == "" && absentOK {
+			absent++
 			continue
 		}
 		considered++
@@ -137,6 +148,9 @@ func Shape(loc LocateResult, seconds map[string]float64, expectAll bool) ShapeRe
 	}
 	if noFile > 0 {
 		res.note("%d %s no file in HolyArrs: not checked", noFile, verb(noFile, "track has", "tracks have"))
+	}
+	if absent > 0 {
+		res.note("%d %s not in the download: not checked", absent, verb(absent, "track is", "tracks are"))
 	}
 	moved := movedBoundaries(res.Tracks)
 	failed -= 2 * len(moved)

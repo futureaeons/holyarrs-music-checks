@@ -1,0 +1,20 @@
+{
+ "download_id": 3001,
+ "release_id": 8801,
+ "protocol": "usenet",
+ "kind": "album",
+ "title": "Lab Lanterns",
+ "artist": "Lab Lanterns",
+ "album": "Small Hours",
+ "tracks": [
+  {"disc": 1, "number": 1, "title": "Morning Bell", "seconds": 213},
+  {"disc": 1, "number": 2, "title": "Copper Wire", "seconds": 242},
+  {"disc": 1, "number": 3, "title": "Small Hours", "seconds": 295}
+ ],
+ "files": [
+  {"folder": "downloads", "path": "usenet/complete/Lab Lanterns - Small Hours (2025) [FLAC]/01 - Morning Bell.flac"},
+  {"folder": "downloads", "path": "usenet/complete/Lab Lanterns - Small Hours (2025) [FLAC]/02 - Copper Wire.flac"},
+  {"folder": "downloads", "path": "usenet/complete/Lab Lanterns - Small Hours (2025) [FLAC]/03 - Small Hours.flac"},
+  {"folder": "downloads", "path": "usenet/complete/Lab Lanterns - Small Hours (2025) [FLAC]/cover.jpg"}
+ ]
+}

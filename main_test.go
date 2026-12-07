@@ -18,6 +18,7 @@ import (
 
 	"github.com/futureaeons/holyarrs-music-checks/audit"
 	"github.com/futureaeons/holyarrs-music-checks/audit/state"
+	"github.com/futureaeons/holyarrs-music-checks/gate"
 	"github.com/futureaeons/holyarrs-music-checks/holyarrs"
 	"github.com/futureaeons/holyarrs-music-checks/holyarrs/holyarrstest"
 	"github.com/futureaeons/holyarrs-music-checks/musiccheck"
@@ -133,6 +134,9 @@ func TestManifestMatchesTheCode(t *testing.T) {
 			Options []string `json:"options"`
 		} `json:"settings"`
 		Access struct {
+			Folders []struct {
+				Name string `json:"name"`
+			} `json:"folders"`
 			Actions []string `json:"actions"`
 			Events  []string `json:"events"`
 			Hosts   []string `json:"hosts"`
@@ -147,6 +151,18 @@ func TestManifestMatchesTheCode(t *testing.T) {
 	var keys []string
 	for _, s := range m.Settings {
 		keys = append(keys, s.Key)
+		if s.Key == setGate {
+			var opts []string
+			for k := range gateModes {
+				opts = append(opts, k)
+			}
+			slices.Sort(opts)
+			got := slices.Clone(s.Options)
+			slices.Sort(got)
+			if !slices.Equal(opts, got) || gateModes[s.Default] != gate.ModeAct {
+				t.Fatalf("import_check options %v, code %v", s.Options, opts)
+			}
+		}
 		if s.Key == setChecks {
 			var opts []string
 			for k := range checksLevel {
@@ -161,10 +177,27 @@ func TestManifestMatchesTheCode(t *testing.T) {
 		}
 	}
 	slices.Sort(keys)
-	want := []string{setAlerts, setAppKey, setUserKey, setChecks, setHours, setPerHour, setTrustTags}
+	want := []string{setAlerts, setAppKey, setUserKey, setChecks, setHours, setPerHour, setTrustTags, setGate}
 	slices.Sort(want)
 	if !slices.Equal(keys, want) {
 		t.Fatalf("manifest keys %v, code %v", keys, want)
+	}
+	var dl []string
+	for _, f := range m.Access.Folders {
+		if strings.Contains(f.Name, "downloads") {
+			dl = append(dl, f.Name)
+		}
+	}
+	if len(dl) != len(downloadFolders) {
+		t.Fatalf("download folders in the manifest %v, code %v", dl, downloadFolders)
+	}
+	for _, n := range dl {
+		if !downloadFolders[n] {
+			t.Fatalf("manifest folder %s is not a download folder in the code", n)
+		}
+	}
+	if !slices.Contains(m.Access.Actions, "sources.import-check") || !slices.Contains(m.Access.Actions, "downloads.read") {
+		t.Fatalf("actions %v lack the import check or downloads.read", m.Access.Actions)
 	}
 	if !slices.Equal(m.Access.Events, []string{"library.import", "library.upgraded", "library.adopted"}) {
 		t.Fatalf("events %v", m.Access.Events)

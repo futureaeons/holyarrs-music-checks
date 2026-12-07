@@ -5,6 +5,7 @@
 package holyarrstest
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // Token is the only plugin token the fake accepts.
@@ -29,12 +31,24 @@ type Server struct {
 	bodies map[string][][]byte
 	over   map[string][]byte // swapped answers; nil value = 404
 	answer map[string]answer // swapped status + body, any method
+	checks chan []byte       // import-check jobs waiting to be polled
+	// PollWait is how long an empty import-check poll waits before its 204
+	// (HolyArrs waits 25 s; tests want it short).
+	PollWait time.Duration
+}
+
+// PushImportCheck queues an import-check job (op "check") with id and the
+// payload as JSON; the next poll gets it.
+func (s *Server) PushImportCheck(id string, payload []byte) {
+	b, _ := json.Marshal(map[string]any{"id": id, "op": "check", "payload": json.RawMessage(payload)})
+	s.checks <- b
 }
 
 // New starts a fake serving the answers in dir; it stops with the test.
 func New(t testing.TB, dir string) *Server {
 	t.Helper()
-	s := &Server{Dir: dir, fail: map[string][]int{}, calls: map[string]int{}, bodies: map[string][][]byte{}, over: map[string][]byte{}, answer: map[string]answer{}}
+	s := &Server{Dir: dir, fail: map[string][]int{}, calls: map[string]int{}, bodies: map[string][][]byte{}, over: map[string][]byte{}, answer: map[string]answer{},
+		checks: make(chan []byte, 64), PollWait: 20 * time.Millisecond}
 	s.Server = httptest.NewServer(s)
 	t.Cleanup(s.Close)
 	return s
@@ -166,6 +180,21 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		r.Method == "POST" && p == "/api/v1/plugin-hooks/pages":
 		w.WriteHeader(http.StatusNoContent)
 		return
+	case r.Method == "POST" && p == "/api/v1/plugin-hooks/import-check":
+		w.WriteHeader(http.StatusNoContent)
+		return
+	case r.Method == "GET" && p == "/api/v1/plugin-hooks/import-check":
+		select {
+		case b := <-s.checks:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(b)
+		case <-time.After(s.PollWait):
+			w.WriteHeader(http.StatusNoContent)
+		case <-r.Context().Done():
+		}
+		return
+	case r.Method == "GET" && p == "/api/v1/downloads/view":
+		file = "downloads_view.json"
 	case r.Method == "GET" && p == "/api/v1/plugin-hooks/pages":
 		_, _ = io.WriteString(w, `{"id":"j1","op":"file","payload":{"path":"index.html"}}`)
 		return

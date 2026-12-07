@@ -32,13 +32,15 @@ import (
 
 	"github.com/futureaeons/holyarrs-music-checks/audit"
 	"github.com/futureaeons/holyarrs-music-checks/audit/state"
+	"github.com/futureaeons/holyarrs-music-checks/gate"
 	"github.com/futureaeons/holyarrs-music-checks/holyarrs"
 	"github.com/futureaeons/holyarrs-music-checks/musiccheck"
 	"github.com/futureaeons/holyarrs-music-checks/report"
+	"github.com/futureaeons/holyarrs-music-checks/sched"
 )
 
 // version is the plugin's version; holyarrs-plugin.json says the same.
-const version = "0.12.0"
+const version = "0.13.0"
 
 const userAgent = "holyarrs-music-checks/" + version + " ( https://github.com/futureaeons/holyarrs-music-checks )"
 
@@ -51,7 +53,19 @@ const (
 	setHours     = "sweep_hours"
 	setAlerts    = "alerts"
 	setTrustTags = "trust_tags"
+	setGate      = "import_check"
 )
+
+// gateModes maps the "import_check" select to the gate's modes.
+var gateModes = map[string]gate.Mode{
+	"Check and act":             gate.ModeAct,
+	"Check only, always import": gate.ModeCheckOnly,
+	"Off":                       gate.ModeOff,
+}
+
+// downloadFolders are the folder grants that hold downloads (the import
+// check reads them), not music Library folders.
+var downloadFolders = map[string]bool{"downloads": true, "more_downloads": true, "other_downloads": true}
 
 // checksLevel maps the "checks" select to the engine's levels.
 var checksLevel = map[string]musiccheck.Level{
@@ -74,6 +88,8 @@ type config struct {
 	perHour   int
 	hours     audit.Window
 	alerts    bool
+	gate      gate.Mode
+	downloads []root   // granted download folders (import check)
 	warnings  []string // settings that were not understood (defaults used)
 }
 
@@ -85,7 +101,7 @@ type root struct{ name, path string }
 // pasted into the wrong field must not reach the log.
 func loadConfig(getenv func(string) string) (config, error) {
 	c := config{data: getenv("HOLYARRS_PLUGIN_DATA"), level: musiccheck.LevelAll, perHour: audit.DefaultSweepPerHour,
-		hours: audit.Window{Start: 1, End: 7}, alerts: true}
+		hours: audit.Window{Start: 1, End: 7}, alerts: true, gate: gate.ModeAct}
 	if c.data == "" {
 		return c, errors.New("HOLYARRS_PLUGIN_DATA is not set: run the plugin from HolyArrs")
 	}
@@ -99,10 +115,15 @@ func loadConfig(getenv func(string) string) (config, error) {
 			return c, fmt.Errorf("HOLYARRS_PLUGIN_FOLDERS: %w", err)
 		}
 		for name, p := range m {
-			if p != "" {
+			switch {
+			case p == "":
+			case downloadFolders[name]:
+				c.downloads = append(c.downloads, root{name, p})
+			default:
 				c.roots = append(c.roots, root{name, p})
 			}
 		}
+		sort.Slice(c.downloads, func(i, j int) bool { return c.downloads[i].name < c.downloads[j].name })
 	} else if p := getenv("HOLYARRS_PLUGIN_FOLDER_MUSIC"); p != "" {
 		c.roots = append(c.roots, root{"music", p})
 	}
@@ -142,6 +163,13 @@ func loadConfig(getenv func(string) string) (config, error) {
 			c.hours = w
 		}
 	}
+	if v := set(setGate); v != "" {
+		if m, ok := gateModes[v]; ok {
+			c.gate = m
+		} else {
+			c.warnings = append(c.warnings, "import_check is not one of its choices; checking and acting")
+		}
+	}
 	c.alerts = boolSetting(set(setAlerts), true)
 	c.trustTags = boolSetting(set(setTrustTags), false)
 	return c, nil
@@ -175,8 +203,24 @@ func (c config) startLine(log *slog.Logger) {
 	if c.perHour > 0 {
 		sweep = fmt.Sprintf("%d albums an hour, %v", c.perHour, c.hours)
 	}
+	imports := "off"
+	switch {
+	case c.gate == gate.ModeOff:
+	case len(c.downloads) == 0:
+		imports = "on, but no download folder is granted: every import goes through unchecked"
+	default:
+		dl := make([]string, len(c.downloads))
+		for i, r := range c.downloads {
+			dl[i] = r.name + "=" + r.path
+		}
+		imports = "check and act"
+		if c.gate == gate.ModeCheckOnly {
+			imports = "check only, always import"
+		}
+		imports += " (" + strings.Join(dl, ", ") + ")"
+	}
 	log.Info("music-checks starting", "version", version, "folders", strings.Join(names, ", "), "checks", string(c.level),
-		"identity", identity, "sweep", sweep, "messages", c.alerts)
+		"identity", identity, "sweep", sweep, "messages", c.alerts, "imports", imports)
 	for _, w := range c.warnings {
 		log.Warn("setting not understood", "what", w)
 	}
@@ -237,6 +281,13 @@ func run(ctx context.Context, log *slog.Logger, getenv func(string) string, stdi
 	for i, r := range cfg.roots {
 		roots[i] = audit.Root{Name: r.name, FS: os.DirFS(r.path)}
 	}
+	dlRoots := make([]gate.Root, len(cfg.downloads))
+	for i, r := range cfg.downloads {
+		dlRoots[i] = gate.Root{Name: r.name, FS: os.DirFS(r.path)}
+	}
+	// One engine: an import check (HolyArrs waits 10 minutes for it) stops
+	// a library check, which runs again afterwards.
+	engine := &sched.Lock{}
 	// The page's Re-check calls into the auditor, and the auditor tells
 	// the reporter about each verdict: build both, then link them.
 	var a *audit.Auditor
@@ -249,7 +300,9 @@ func run(ctx context.Context, log *slog.Logger, getenv func(string) string, stdi
 			return a.Recheck(id)
 		}})
 	a = audit.New(st, c, audit.Config{Settle: testSettle, SweepPerHour: cfg.perHour, SweepHours: cfg.hours, Roots: roots,
-		Options: cfg.engine(cache), OnVerdict: func(audit.Finding) { rep.Changed() }, Record: newRecorder(cfg.data, log).record, Log: log.With("part", "audit")})
+		Options: cfg.engine(cache), Engine: engine, OnVerdict: func(audit.Finding) { rep.Changed() }, Record: newRecorder(cfg.data, log).record, Log: log.With("part", "audit")})
+	g := gate.New(st, c, gate.Config{Mode: cfg.gate, Roots: dlRoots, Options: cfg.engine(cache), Engine: engine, Lookup: true,
+		OnAnswer: func(state.GateRecord) { rep.Changed() }, Log: log.With("part", "gate")})
 
 	go func() {
 		if err := a.Intake(stdin); err != nil {
@@ -259,6 +312,11 @@ func run(ctx context.Context, log *slog.Logger, getenv func(string) string, stdi
 		// worker carries on and every step is already saved.
 	}()
 	go func() { _ = rep.Run(ctx) }()
+	go func() {
+		if err := g.Run(ctx); err != nil && !errors.Is(err, holyarrs.ErrRevoked) {
+			log.Error("import checks stopped", "err", err)
+		}
+	}()
 	err = a.Run(ctx)
 	if errors.Is(err, holyarrs.ErrRevoked) {
 		return errors.New("HolyArrs no longer accepts this plugin's token; it gives a new one when it starts the plugin again")

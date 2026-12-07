@@ -23,6 +23,7 @@ import (
 	"github.com/futureaeons/holyarrs-music-checks/audit/state"
 	"github.com/futureaeons/holyarrs-music-checks/holyarrs"
 	"github.com/futureaeons/holyarrs-music-checks/musiccheck"
+	"github.com/futureaeons/holyarrs-music-checks/sched"
 )
 
 // Defaults for Config.
@@ -64,6 +65,10 @@ type CheckFunc func(ctx context.Context, t Target) (musiccheck.Verdict, error)
 // found nowhere else, so there is no verdict to give; tried again later.
 var ErrUnreadable = errors.New("music folder could not be read")
 
+// errPreempted: an import check took the engine; the library check goes
+// back in its queue untouched and runs again once the engine is free.
+var errPreempted = errors.New("stopped for an import check")
+
 // Finding is one finished check, handed to Config.OnVerdict (output,
 // package 4).
 type Finding struct {
@@ -95,6 +100,10 @@ type Config struct {
 	Roots   []Root
 	Options musiccheck.Options // engine options for the default CheckFunc
 	Check   CheckFunc          // nil: the engine
+	// Engine, when set, is shared with the import check: a library check
+	// takes it at low priority and stops when an import check asks for
+	// it, going back in its queue (errPreempted).
+	Engine *sched.Lock
 
 	OnVerdict func(Finding) // optional; called on the worker goroutine
 	// Record, when set, is given every non-blank stdin line exactly as it
@@ -265,6 +274,13 @@ func (a *Auditor) failed(ctx context.Context, j state.Job, err error) error {
 	case ctx.Err() != nil:
 		// A clean stop (rare: HolyArrs kills): not a kill, try again later.
 		return a.st.Requeue(a.cfg.Now())
+	case errors.Is(err, errPreempted):
+		l.Info("stopped for an import check; it runs again after", "album_id", j.AlbumID)
+		if j.Reason == state.ReasonSweep {
+			// the sweep cursor still points at it
+			return a.st.Requeue(a.cfg.Now())
+		}
+		return a.st.Hold(a.cfg.Now())
 	case errors.Is(err, holyarrs.ErrRevoked):
 		l.Error("HolyArrs no longer accepts the plugin token; stopping until it restarts the plugin")
 		if rerr := a.st.Requeue(a.cfg.Now()); rerr != nil {
@@ -341,9 +357,21 @@ func (a *Auditor) checkJob(ctx context.Context, j state.Job) error {
 		// than 1h/N is followed straight away by the next.
 		a.pace(a.cfg.Now().Add(time.Hour / time.Duration(a.cfg.SweepPerHour)))
 	}
-	v, err := a.cfg.Check(ctx, t)
+	cctx, release := ctx, func() {}
+	if a.cfg.Engine != nil {
+		var lerr error
+		if cctx, release, lerr = a.cfg.Engine.Low(ctx); lerr != nil {
+			return ctx.Err()
+		}
+	}
+	v, err := a.cfg.Check(cctx, t)
+	preempted := cctx.Err() != nil // read before release, which cancels cctx
+	release()
 	if ctx.Err() != nil {
 		return ctx.Err() // cut short: no verdict, try again
+	}
+	if preempted {
+		return errPreempted
 	}
 	if err != nil {
 		return err
