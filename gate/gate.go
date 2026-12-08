@@ -319,6 +319,12 @@ func (g *Gate) check(ctx context.Context, j holyarrs.ImportCheckJob, deadline ti
 	if ctx.Err() != nil {
 		return "error", "the check took longer than HolyArrs waits"
 	}
+	if n, first := v.Unreadable(); n > 0 && !v.AnyDamaged() {
+		// a disk or mount error is not a bad download: no answer, HolyArrs
+		// imports or holds it as the owner chose
+		rec.Files, rec.Result = len(v.Files), string(musiccheck.Unsure)
+		return "error", clip(fmt.Sprintf("couldn't read %d of %d files (%s)", n, len(v.Files), first))
+	}
 	if v.ShapeOnlyFail() && albumID > 0 && g.c != nil {
 		// the files may be another pressing of the album, not bad files
 		if d, err := g.c.AlbumDetail(ctx, albumID); err == nil {

@@ -40,7 +40,7 @@ import (
 )
 
 // version is the plugin's version; holyarrs-plugin.json says the same.
-const version = "0.13.1"
+const version = "0.13.2"
 
 const userAgent = "holyarrs-music-checks/" + version + " ( https://github.com/futureaeons/holyarrs-music-checks )"
 

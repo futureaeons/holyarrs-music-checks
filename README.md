@@ -22,7 +22,7 @@ Give it your download folder (where your download clients save) and it checks ea
 - **Unsure** (the files fit another pressing, say): the download waits in Review for you.
 - **Fine**: it imports as usual. So does a download holding only some of the tracks (HolyArrs searches for the rest itself), a film or show, and audio in a format the plugin can't verify.
 - After two turned-down downloads of one album in a week, the next bad one waits in Review instead, so a run of bad releases can't keep HolyArrs searching.
-- If it can't check a download in time (HolyArrs waits 10 minutes; the plugin answers within 9), or none of its files are in a folder the plugin may read, it tells HolyArrs it couldn't check. HolyArrs then imports it, unless you turned on *Hold downloads when it can't check them*.
+- If it can't check a download in time (HolyArrs waits 10 minutes; the plugin answers within 9), or none of its files are in a folder the plugin may read, or a file can't be read (permission, disk or mount error: that says nothing about the file, so it is never turned down for it), it tells HolyArrs it couldn't check. HolyArrs then imports it, unless you turned on *Hold downloads when it can't check them*.
 
 An import check goes ahead of any library check, which runs again afterwards. Each answer is listed on the Music checks page.
 

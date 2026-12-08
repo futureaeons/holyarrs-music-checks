@@ -428,3 +428,20 @@ func TestCommonDir(t *testing.T) {
 		}
 	}
 }
+
+// A download we may not read is not a bad download: the answer is an
+// error, HolyArrs decides, nothing is rejected.
+func TestUnreadableDownloadIsAnError(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads everything")
+	}
+	r := newRig(t, Config{})
+	r.cleanThree()
+	if err := os.Chmod(filepath.Join(r.dl, filepath.FromSlash(three[1])), 0); err != nil {
+		t.Fatal(err)
+	}
+	got := r.run(1, job(8, three...))
+	if got[0].Data.Answer != "" || got[0].Error == "" || !strings.Contains(got[0].Error, "couldn't read 1 of 3") {
+		t.Fatalf("%+v", got[0])
+	}
+}

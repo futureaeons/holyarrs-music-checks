@@ -2,6 +2,7 @@ package musiccheck
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -12,19 +13,60 @@ import (
 
 // FileResult is the integrity outcome for one audio file.
 type FileResult struct {
-	Path      string  `json:"path"`
-	Format    string  `json:"format"`
-	Integrity Status  `json:"integrity"` // pass | fail | unknown
-	Decoded   bool    `json:"decoded"`   // audio was decoded end to end (not container-only)
-	Seconds   float64 `json:"seconds"`   // measured duration, 0 if unknown
-	Size      int64   `json:"size"`
-	ElapsedMS int64   `json:"elapsed_ms"`
+	Path      string `json:"path"`
+	Format    string `json:"format"`
+	Integrity Status `json:"integrity"` // pass | fail | unknown
+	// Unreadable: the file couldn't be read (permission, disk or mount
+	// error), so nothing is known about it. Integrity is unknown, never fail.
+	Unreadable bool    `json:"unreadable,omitempty"`
+	Decoded    bool    `json:"decoded"` // audio was decoded end to end (not container-only)
+	Seconds    float64 `json:"seconds"` // measured duration, 0 if unknown
+	Size       int64   `json:"size"`
+	ElapsedMS  int64   `json:"elapsed_ms"`
 	findings
 
 	// Fingerprint is the compressed Chromaprint fingerprint of the first
 	// FileOptions.FingerprintSeconds, when one was asked for and the format
 	// decodes. Kept out of JSON output: it is a few KiB per track.
 	Fingerprint string `json:"-"`
+}
+
+// unreadable marks the file as one that couldn't be read: integrity
+// unknown, the read error the only reason. Whatever the decoder made of the
+// bytes it did get is dropped, it is not evidence about the file.
+func (r *FileResult) unreadable(err error) {
+	r.Integrity, r.Unreadable, r.Decoded = Unknown, true, false
+	r.Seconds, r.Fingerprint = 0, ""
+	r.findings = findings{}
+	r.reason("can't read file: %v", err)
+}
+
+// readTracker wraps an open file and keeps the first read error that is not
+// the end of the file. Decoders report such an error as a damaged frame or
+// box; this is how CheckFile tells a bad disk or mount from a bad file.
+type readTracker struct {
+	file
+	err error
+}
+
+func (t *readTracker) note(err error) {
+	if err != nil && t.err == nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.err = err
+	}
+}
+
+func (t *readTracker) Read(p []byte) (int, error) {
+	n, err := t.file.Read(p)
+	t.note(err)
+	return n, err
+}
+
+func (t *readTracker) ReadAt(p []byte, off int64) (int, error) {
+	n, err := t.file.ReadAt(p, off)
+	if off >= 0 { // a negative offset comes from a bad header, not the disk
+		t.note(err)
+	}
+	return n, err
 }
 
 func (r *FileResult) fail(format string, a ...any) {
@@ -66,10 +108,14 @@ type file interface {
 func CheckFile(fsys fs.FS, name string, opt FileOptions) (r FileResult) {
 	start := time.Now()
 	r = FileResult{Path: name, Integrity: Pass}
+	var tr *readTracker
 	defer func() {
 		if p := recover(); p != nil {
 			r.fail("decoder crashed: %v", p)
 			r.Decoded = false
+		}
+		if tr != nil && tr.err != nil {
+			r.unreadable(tr.err)
 		}
 		r.ElapsedMS = time.Since(start).Milliseconds()
 	}()
@@ -77,7 +123,11 @@ func CheckFile(fsys fs.FS, name string, opt FileOptions) (r FileResult) {
 
 	st, err := fs.Stat(fsys, name)
 	if err != nil {
-		r.fail("can't read file: %v", err)
+		if errors.Is(err, fs.ErrNotExist) {
+			r.fail("can't read file: %v", err)
+		} else {
+			r.unreadable(err)
+		}
 		return r
 	}
 	r.Size = st.Size()
@@ -95,15 +145,21 @@ func CheckFile(fsys fs.FS, name string, opt FileOptions) (r FileResult) {
 
 	f, err := fsys.Open(name)
 	if err != nil {
-		r.fail("can't open file: %v", err)
+		if errors.Is(err, fs.ErrNotExist) {
+			r.fail("can't open file: %v", err)
+		} else {
+			r.unreadable(err)
+		}
 		return r
 	}
 	defer f.Close()
-	ff, ok := f.(file)
+	rf, ok := f.(file)
 	if !ok {
 		r.fail("filesystem can't seek this file")
 		return r
 	}
+	tr = &readTracker{file: rf}
+	var ff file = tr
 
 	var fp *Fingerprinter
 	if opt.FingerprintSeconds > 0 {

@@ -3,6 +3,7 @@ package musiccheck
 import (
 	"context"
 	"io/fs"
+	"path"
 	"time"
 )
 
@@ -120,7 +121,7 @@ func CheckAlbum(ctx context.Context, fsys fs.FS, loc LocateResult, album *Album,
 
 	seconds := map[string]float64{}
 	fps := map[string]string{}
-	var damaged, unverified int
+	var damaged, unverified, unreadable int
 	for _, p := range paths {
 		if ctx.Err() != nil {
 			v.Result = Unsure
@@ -136,10 +137,12 @@ func CheckAlbum(ctx context.Context, fsys fs.FS, loc LocateResult, album *Album,
 		if fr.Fingerprint != "" {
 			fps[p] = fr.Fingerprint
 		}
-		switch fr.Integrity {
-		case Fail:
+		switch {
+		case fr.Unreadable:
+			unreadable++
+		case fr.Integrity == Fail:
 			damaged++
-		case Unknown:
+		case fr.Integrity == Unknown:
 			unverified++
 		}
 		v.Files = append(v.Files, fr)
@@ -149,6 +152,11 @@ func CheckAlbum(ctx context.Context, fsys fs.FS, loc LocateResult, album *Album,
 	if damaged > 0 {
 		parts = append(parts, Fail)
 		v.reason("%d of %d files damaged", damaged, len(v.Files))
+	}
+	if unreadable > 0 {
+		// not a fail: a disk or mount error says nothing about the file
+		parts = append(parts, Unsure)
+		v.reason("%d of %d files couldn't be read", unreadable, len(v.Files))
 	}
 	if unverified > 0 {
 		v.note("%d file(s) in formats that can't be verified", unverified)
@@ -313,4 +321,28 @@ func FitsEach(files []SiblingFile, tracks []Track) bool {
 		}
 	}
 	return true
+}
+
+// Unreadable counts the files that couldn't be read and returns the first
+// one's read error.
+func (v Verdict) Unreadable() (n int, why string) {
+	for _, f := range v.Files {
+		if f.Unreadable {
+			if n == 0 && len(f.Reasons) > 0 {
+				why = path.Base(f.Path) + ": " + f.Reasons[0]
+			}
+			n++
+		}
+	}
+	return n, why
+}
+
+// AnyDamaged: some file really fails its own integrity check.
+func (v Verdict) AnyDamaged() bool {
+	for _, f := range v.Files {
+		if f.Integrity == Fail {
+			return true
+		}
+	}
+	return false
 }

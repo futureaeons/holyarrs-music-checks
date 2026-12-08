@@ -2,6 +2,7 @@ package musiccheck
 
 import (
 	"errors"
+	"fmt"
 	"math"
 
 	"github.com/alexgorbatchev/gochromaprint"
@@ -30,9 +31,18 @@ type Fingerprinter struct {
 // NewFingerprinter returns a sink that fingerprints the first seconds of audio.
 func NewFingerprinter(seconds int) *Fingerprinter { return &Fingerprinter{seconds: seconds} }
 
+// MaxSampleRate is the highest rate the fingerprinter takes. A header can
+// claim any rate, and Chromaprint sizes its buffers from it: a broken WAV
+// header once asked for 3.8 GB. 768 kHz is above any real audio.
+const MaxSampleRate = 768000
+
 func (f *Fingerprinter) Start(rate, channels int) error {
 	if rate <= 0 || channels <= 0 {
 		f.err = errors.New("bad sample rate or channel count")
+		return f.err
+	}
+	if rate > MaxSampleRate {
+		f.err = fmt.Errorf("sample rate %d is not credible", rate)
 		return f.err
 	}
 	f.ctx = gochromaprint.New(gochromaprint.AlgorithmDefault)
