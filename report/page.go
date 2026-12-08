@@ -301,9 +301,69 @@ func gateSection(b *bytes.Buffer, d state.Data) {
 		if g.AlbumID > 0 && g.ArtistID > 0 {
 			meta = append(meta, fmt.Sprintf("album %d", g.AlbumID))
 		}
-		fmt.Fprintf(b, `<p class="meta">%s</p></li>`, html.EscapeString(strings.Join(meta, " · ")))
+		if g.Answer == "review" {
+			meta = append(meta, "waits in Manage › Downloads › Review")
+		}
+		fmt.Fprintf(b, `<p class="meta">%s</p>`, html.EscapeString(strings.Join(meta, " · ")))
+		if g.Answer == "review" && g.DownloadID > 0 {
+			b.WriteString(heldActions(g))
+		}
+		b.WriteString(`</li>`)
 	}
 	b.WriteString(`</ul></section>`)
+}
+
+// Kinds of action on a download held for review (0.14.0). Both end in
+// POST /downloads/{id}/import (downloads.change): Import again, which
+// HolyArrs lets past the check for a held download (importer.askCheck at
+// 1.3.28), so the files go in unchecked; the library check runs on them
+// once they are imported.
+const (
+	// GET /albums/{id}/tracks (still a slot needing a decision?), PUT
+	// /albums/{id} {"pressing_id"}, then the import
+	ActHeldPressing = "heldpressing"
+	// the import alone
+	ActHeldImport = "heldimport"
+)
+
+// heldActions is a held download's buttons: choose the pressing the files
+// fit and import (when one fits), or import as it is. Turning it down or
+// searching again is on HolyArrs' own Review card.
+func heldActions(g state.GateRecord) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, `<div class="act held" data-download="%d"`, g.DownloadID)
+	if g.AlbumID > 0 {
+		fmt.Fprintf(&b, ` data-album="%d"`, g.AlbumID)
+	}
+	if g.ArtistID > 0 {
+		fmt.Fprintf(&b, ` data-artist="%d"`, g.ArtistID)
+	}
+	pressing := g.PressingID > 0 && g.AlbumID > 0
+	if pressing {
+		fmt.Fprintf(&b, ` data-pressing="%d"`, g.PressingID)
+	}
+	b.WriteString(`><div class="btns">`)
+	if pressing {
+		fmt.Fprintf(&b, `<button type="button" class="btn primary" data-act="%s" data-confirm="1" title="%s">Use pressing and import</button>`,
+			ActHeldPressing, html.EscapeString("Use pressing: "+clip(g.PressingLabel, pressingLabelMax)))
+		fmt.Fprintf(&b, `<button type="button" class="btn" data-act="%s" data-confirm="1">Import anyway</button>`, ActHeldImport)
+	} else {
+		fmt.Fprintf(&b, `<button type="button" class="btn primary" data-act="%s" data-confirm="1">Import anyway</button>`, ActHeldImport)
+	}
+	b.WriteString(`</div>`)
+	fmt.Fprintf(&b, `<p class="advice">%s</p>`, html.EscapeString(heldNote(pressing)))
+	b.WriteString(`<span class="st" role="status"></span></div>`)
+	return b.String()
+}
+
+// heldNote says what the held buttons do. Turn down and Search again stay
+// on HolyArrs' Review card.
+func heldNote(pressing bool) string {
+	s := "Import anyway imports the files as they are, without another check before import; Music Checks checks them once they are in the library."
+	if pressing {
+		s = "Use pressing and import chooses the pressing the files fit for the album, then imports them. " + s
+	}
+	return s + " To turn the download down or search again, use its card in Review."
 }
 
 // row writes one finding's card.
@@ -486,6 +546,7 @@ const pageCSS = `:root{--font-ui:'Geist Variable','Geist',-apple-system,BlinkMac
 	`.gate{margin-top:32px}.gate h2{font:600 19px/1.25 var(--font-display)}.gl{display:flex;flex-direction:column;gap:8px;margin-top:12px}` +
 	`.gi{padding:12px 16px 12px 19px;border-radius:12px;background:var(--surface-2);box-shadow:inset 3px 0 0 var(--line-strong)}.gi.ok{box-shadow:inset 3px 0 0 var(--ok)}.gi.wait{box-shadow:inset 3px 0 0 var(--wait)}.gi.fail{box-shadow:inset 3px 0 0 var(--fail)}` +
 	`.gi .pill{background:var(--surface-1)}.pill.ok{color:var(--ok-text)}.pill.ok .dot{background:var(--ok)}.gw{margin-top:6px;font:400 14px/1.45 var(--font-ui);overflow-wrap:anywhere}.would{margin-top:6px;color:var(--wait-text);font:500 13px/1.4 var(--font-ui)}` +
+	`.gi .act{margin-top:10px}.gi .btns{flex-direction:row;flex-wrap:wrap}.gi .btn{flex:0 1 auto}.gi.actioned{box-shadow:inset 3px 0 0 var(--ok)}` +
 	`@media (max-width:720px){.row{grid-template-columns:minmax(0,1fr)}.why div{grid-template-columns:minmax(0,1fr)}.btns{flex-direction:row;flex-wrap:wrap}.btns .btn{flex:1 1 auto}.facet{flex-wrap:nowrap;gap:8px}.fl{min-width:0;flex:none;width:auto}.chips{min-width:0;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-right:-16px;padding-right:16px}.chips::-webkit-scrollbar{display:none}.chip{flex:none}}` +
 	`@media (pointer:coarse){.chip,.seg button,.btn{min-height:44px}}` +
 	`@media (prefers-reduced-motion:reduce){*{transition:none!important}}` +

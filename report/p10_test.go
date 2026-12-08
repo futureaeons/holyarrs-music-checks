@@ -83,6 +83,12 @@ func pageData(now time.Time) state.Data {
 			5: rec(state.AlbumRecord{Name: "Fine", Result: "pass", Reason: state.ReasonSweep}),
 		},
 		Queue: []state.Job{{Key: "album:4", ArtistID: 42, AlbumID: 4, Reason: state.ReasonRecheck, Force: true}},
+		Gate: []state.GateRecord{
+			{At: now, DownloadID: 73, AlbumID: 11, ArtistID: 42, Artist: "Lab", Album: "Passed", Answer: "pass", Result: "pass"},
+			{At: now, DownloadID: 71, AlbumID: 10, ArtistID: 42, Artist: "Lab", Album: "Capped", Answer: "review", Result: "fail", Why: "2 downloads of this album were turned down"},
+			{At: now, DownloadID: 70, AlbumID: 9, ArtistID: 42, Artist: "Lab", Album: "Fits Another", Answer: "review", Result: "unsure",
+				PressingID: 19005, PressingLabel: "Small Hours (2017 remix)", Why: "files fit another pressing: Small Hours (2017 remix)"},
+		},
 	}
 }
 

@@ -337,6 +337,9 @@ func (g *Gate) check(ctx context.Context, j holyarrs.ImportCheckJob, deadline ti
 	}
 	rec.Files = len(v.Files)
 	rec.Result = string(v.Result)
+	if p := v.OtherPressing; p != nil && p.ID > 0 && albumID > 0 {
+		rec.PressingID, rec.PressingLabel = p.ID, p.Label
+	}
 	why = audit.Why(v)
 	if len(tracks) > 0 && placed == 0 {
 		why = join("couldn't match the files to the album's tracks, so lengths weren't checked", why)

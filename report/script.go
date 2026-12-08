@@ -16,6 +16,12 @@ package report
 // replacing files means deleting them first, then Rescan and re-check, then
 // picking a release); Rescan and re-check is the second half alone.
 //
+// Downloads held for review (0.14.0) get Import anyway (POST
+// /downloads/{id}/import: HolyArrs lets a held download past the check) and,
+// when the files fit another pressing, Use pressing and import (checks the
+// album still has a slot waiting for a decision, chooses the pressing, then
+// the same import). Held rows aren't findings: the page doesn't watch them.
+//
 // The filters (result, problem, next step, name, order) only show and hide
 // the cards the plugin wrote. The frame's origin is opaque, so it has no
 // storage: while a re-check is pending (or a fix was pressed here) the page
@@ -152,7 +158,45 @@ var run = {
         return result(true, "release turned down; search queued, nothing is grabbed and your files are untouched. HolyArrs only fills tracks that have no file: delete the bad files, Rescan and re-check, then pick a release on the album's page (or choose the pressing the files fit)");
       });
     });
+  },
+  heldimport: function (d, b, st) {
+    return importHeld(d, st, "");
+  },
+  heldpressing: function (d, b, st) {
+    // Still held? Choosing the pressing of a download that was imported or
+    // turned down meanwhile would change the album for nothing.
+    step(st, "checking the download still waits in Review");
+    return call("GET", "/api/v1/albums/" + d.album + "/tracks").then(function (r) {
+      if (!good(r)) return result(false, problem(r));
+      var tracks = r.body && Array.isArray(r.body.tracks) ? r.body.tracks : [];
+      var held = tracks.some(function (t) {
+        return t && Array.isArray(t.slots) && t.slots.some(function (s) { return s && s.state === "needs_a_decision"; });
+      });
+      if (!held) return {ok: false, done: true, text: "nothing of this album waits in Review any more (imported, turned down or searched again already), so the pressing was left as it is"};
+      step(st, "choosing the pressing");
+      return call("PUT", "/api/v1/albums/" + d.album, {pressing_id: Number(d.pressing)}).then(function (r) {
+        if (!good(r)) return result(false, problem(r));
+        return importHeld(d, st, "pressing chosen; ");
+      });
+    });
   }
+};
+
+// importHeld is Import again on a held download: HolyArrs lets it past the
+// check (a person decided). done is what already happened, said first.
+function importHeld(d, st, done) {
+  step(st, done + "asking HolyArrs to import the download");
+  return call("POST", "/api/v1/downloads/" + d.download + "/import").then(function (r) {
+    if (r.status === 409 || r.status === 404) return {ok: false, done: true, text: done + "HolyArrs says this download doesn't wait for an import any more (imported, turned down or searched again already)"};
+    if (!good(r)) return result(false, done + (done ? "but the import failed: " : "") + problem(r) + (done ? ". Press Import anyway" : ""));
+    return result(true, done + "import asked: the files go in without another check before import, and Music Checks checks them in the library. See it in Manage › Downloads");
+  });
+}
+
+// hints: what the second press of a confirmed button does.
+var hints = {
+  heldimport: "press again: imports the files as they are, without another check",
+  heldpressing: "press again: chooses the pressing, then imports the files without another check"
 };
 
 // grabbed finds the release HolyArrs grabbed for the album: the newest
@@ -289,7 +333,7 @@ document.addEventListener("click", function (e) {
   var cell = b.closest(".act"), st = cell.querySelector(".st"), d = cell.dataset, act = b.dataset.act;
   var armed = b.dataset.armed === "1" && Date.now() < Number(b.dataset.until);
   if (b.dataset.confirm === "1" && !armed) {
-    if (act !== "turndown") { arm(b, st, "Confirm: " + b.textContent); return; }
+    if (act !== "turndown") { arm(b, st, "Confirm: " + b.textContent, hints[act]); return; }
     busy(b, st, "looking up the release HolyArrs grabbed");
     grabbed(d).then(function (x) {
       if (!x.ok) {
@@ -311,9 +355,15 @@ document.addEventListener("click", function (e) {
     show(st, x);
     if (!x.ok && !x.done) { b.disabled = false; return; }
     b.classList.add("done");
-    var row = b.closest(".row");
+    var row = b.closest(".row"), held = b.closest(".gi");
     if (row) row.classList.add("actioned");
-    if (x.ok && Number(d.album) > 0) pressed[Number(d.album)] = true;
+    if (held) {
+      held.classList.add("actioned");
+      // one way or another the download is settled: no second import
+      Array.prototype.forEach.call(cell.querySelectorAll("button"), function (o) { o.disabled = true; });
+    }
+    // held downloads aren't findings: the page doesn't watch them
+    if (x.ok && row && Number(d.album) > 0) pressed[Number(d.album)] = true;
   });
 });
 

@@ -19,12 +19,12 @@ A slow **sweep** also checks the music you already have, newest artists first, d
 Give it your download folder (where your download clients save) and it checks each finished music download before HolyArrs imports it, through HolyArrs' import check. It runs the same checks on only the files HolyArrs lists for that download, so other downloads in a shared folder are never read. With the downloads permission it finds the album the download is for, so lengths are checked to the millisecond, recordings with AcoustID, and other pressings are recognised.
 
 - **Damaged files or the wrong lengths**: the download is turned down and HolyArrs searches again.
-- **Unsure** (the files fit another pressing, say): the download waits in Review for you.
+- **Unsure** (the files fit another pressing, say): the download waits in Review for you (Manage › Downloads › Review). The Music checks page lists it with buttons: **Use pressing and import** chooses the pressing the files fit, then imports them; **Import anyway** imports them as they are. Both ask for a second press, and the files go in without another check before import (HolyArrs lets a person's import past the check); the plugin checks them once they are in the library. To turn the download down or search again, use its card in Review.
 - **Fine**: it imports as usual. So does a download holding only some of the tracks (HolyArrs searches for the rest itself), a film or show, and audio in a format the plugin can't verify.
 - After two turned-down downloads of one album in a week, the next bad one waits in Review instead, so a run of bad releases can't keep HolyArrs searching.
 - If it can't check a download in time (HolyArrs waits 10 minutes; the plugin answers within 9), or none of its files are in a folder the plugin may read, or a file can't be read (permission, disk or mount error: that says nothing about the file, so it is never turned down for it), it tells HolyArrs it couldn't check. HolyArrs then imports it, unless you turned on *Hold downloads when it can't check them*.
 
-An import check goes ahead of any library check, which runs again afterwards. Each answer is listed on the Music checks page.
+An import check goes ahead of any library check, which runs again afterwards. Each answer is listed on the Music checks page; downloads held for you there have the buttons above.
 
 ## What it tells you
 
@@ -57,7 +57,7 @@ A setting it cannot read falls back to its default and is noted in the plugin's 
 
 - **Folders**: `music` (required, read only) and `more_music` (optional second Library folder, read only); `downloads`, `more_downloads` and `other_downloads` (optional download folders, read only, for checks before import).
 - **Hosts**: `api.acoustid.org`, only when the AcoustID keys are set.
-- **Permissions**: `library.read` (albums, tracks, the artist's folder kind), `library.change` (the page's Rescan and Search buttons; it covers choosing a pressing), `downloads.read` (finds the album a download is for), `downloads.releases.change` (the page's Turn down button), `sources.import-check` (answers HolyArrs' check before import), `alerts.webhooks.send` (messages), `pages.home-widget`, `pages.add`. The plugin itself only reads: the two `change` permissions are used only by buttons you press, and an import check only answers pass, review or reject.
+- **Permissions**: `library.read` (albums, tracks, the artist's folder kind), `library.change` (the page's Rescan and Search buttons; it covers choosing a pressing), `downloads.read` (finds the album a download is for), `downloads.releases.change` (the page's Turn down button), `downloads.change` (the page's Import anyway and Use pressing and import buttons on held downloads: Import again, nothing else), `sources.import-check` (answers HolyArrs' check before import), `alerts.webhooks.send` (messages), `pages.home-widget`, `pages.add`. The plugin itself only reads: the `change` permissions are used only by buttons you press, and an import check only answers pass, review or reject.
 - **Events**: `library.import`, `library.upgraded`, `library.adopted`.
 
 ## Notes

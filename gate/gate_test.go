@@ -167,7 +167,7 @@ func TestDamagedDownloadIsRejected(t *testing.T) {
 	if got[0].Data.Answer != "reject" || !strings.Contains(got[0].Data.Reason, "02 - Copper Wire.flac") {
 		t.Fatalf("%+v", got[0])
 	}
-	if g := r.gate(); g[0].Answer != "reject" || g[0].Result != "fail" {
+	if g := r.gate(); g[0].Answer != "reject" || g[0].Result != "fail" || g[0].PressingID != 0 {
 		t.Fatalf("%+v", g)
 	}
 }
@@ -193,6 +193,10 @@ func TestOtherPressingIsHeldForReview(t *testing.T) {
 	g := r.gate()
 	if g[0].AlbumID != 9001 || g[0].ArtistID != 42 || g[0].Key != "album:9001" || g[0].Result != "unsure" {
 		t.Fatalf("%+v", g[0])
+	}
+	// the page's Use pressing and import button needs the pressing
+	if g[0].PressingID != 19002 || g[0].PressingLabel == "" {
+		t.Fatalf("pressing not recorded: %+v", g[0])
 	}
 	if r.f.Calls("GET /api/v1/downloads/view") != 1 || r.f.Calls("GET /api/v1/albums/9001") != 1 {
 		t.Fatalf("lookup calls: view %d, album %d", r.f.Calls("GET /api/v1/downloads/view"), r.f.Calls("GET /api/v1/albums/9001"))

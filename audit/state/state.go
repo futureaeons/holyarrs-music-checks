@@ -188,6 +188,10 @@ type GateRecord struct {
 	Why   string `json:"why,omitempty"`
 	Files int    `json:"files,omitempty"` // audio files checked
 	MS    int64  `json:"ms,omitempty"`
+	// PressingID is the album's other pressing the files fit (0 when none):
+	// a held download's page buttons can choose it, then import.
+	PressingID    int64  `json:"pressing_id,omitempty"`
+	PressingLabel string `json:"pressing_label,omitempty"`
 }
 
 // AddGate records an answered import check.

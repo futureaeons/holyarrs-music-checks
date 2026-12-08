@@ -167,6 +167,10 @@ function load(hash = "", now = 1_000_000) {
   // state: what the page saved in its hash for the next load
   env.state = (h) => JSON.parse(decodeURIComponent(String(h).replace(/^#mc=/, "")));
   env.since = () => root.querySelector(".since");
+  // held downloads: their cells carry data-download
+  env.hcell = (dl) => root.querySelectorAll(".act").find((c) => c.dataset.download === String(dl));
+  env.hbtn = (dl, act) => env.hcell(dl).querySelectorAll("button").find((b) => b.dataset.act === act);
+  env.hst = (dl) => env.hcell(dl).querySelector(".st");
   return env;
 }
 const flush = async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r)); };
@@ -528,6 +532,108 @@ const scenarios = {
     p.click(p.row(1));
     p.click(p.root);
     check(p.posted.length === 0 && p.images.length === 0, "something was sent");
+  },
+  async "held: only review rows get buttons, pressing one first"() {
+    const p = load();
+    check(!p.hcell(73), "a passed download has buttons");
+    const ids = (dl) => p.hcell(dl).querySelectorAll("button").map((b) => b.dataset.act);
+    check(same(ids(70), ["heldpressing", "heldimport"]), "70 " + ids(70));
+    check(same(ids(71), ["heldimport"]), "71 " + ids(71));
+    check(p.hbtn(70, "heldpressing").textContent === "Use pressing and import", "label");
+    check(/2017 remix/.test(p.hbtn(70, "heldpressing").attrs.title || ""), "title " + p.hbtn(70, "heldpressing").attrs.title);
+  },
+  async "held: Use pressing and import checks it still waits, chooses the pressing, then imports"() {
+    const p = load();
+    const b = p.hbtn(70, "heldpressing");
+    p.click(b);
+    check(p.posted.length === 0 && /^Confirm/.test(b.textContent), "first press " + b.textContent);
+    check(/without another check/.test(p.hst(70).textContent), "hint " + p.hst(70).textContent);
+    p.click(b);
+    const g = p.posted[0];
+    check(g && g.method === "GET" && g.path === "/api/v1/albums/9/tracks" && !("body" in g), "still-held check " + JSON.stringify(g));
+    p.reply(200, { album_id: 9, tracks: [{ id: 1, slots: [{ file_id: 5, state: "in_library" }] }, { id: 2, slots: [{ state: "needs_a_decision" }] }] });
+    await flush();
+    const m = p.posted[1];
+    check(m && m.method === "PUT" && m.path === "/api/v1/albums/9" && same(m.body, { pressing_id: 19005 }), "pressing " + JSON.stringify(m));
+    p.reply(200, { album: { id: 9 } });
+    await flush();
+    const i = p.posted[2];
+    check(i && i.method === "POST" && i.path === "/api/v1/downloads/70/import" && !("body" in i), "import " + JSON.stringify(i));
+    p.reply(202, null);
+    await flush();
+    const t = p.hst(70).textContent;
+    check(/pressing chosen/.test(t) && /import asked/.test(t) && p.hst(70).classList.contains("ok"), "ok " + t);
+    check(p.hbtn(70, "heldpressing").disabled && p.hbtn(70, "heldimport").disabled, "a second import is still offered");
+    check(p.hcell(70).closest(".gi").classList.contains("actioned"), "row not marked");
+    // not a finding: the page doesn't start watching album 9
+    p.advance(30000);
+    check(p.reloads.length === 1 && same(p.state(p.reloads[0]).w, [4]), "watched " + (p.reloads[0] && JSON.stringify(p.state(p.reloads[0]).w)));
+  },
+  async "held: Use pressing and import leaves the pressing alone when nothing waits any more"() {
+    const p = load();
+    const b = p.hbtn(70, "heldpressing");
+    p.click(b);
+    p.click(b);
+    p.reply(200, { album_id: 9, tracks: [{ id: 1, slots: [{ state: "in_library" }] }, { id: 2, slots: [] }, null] });
+    await flush();
+    check(p.posted.length === 1, "pressing changed anyway: " + p.posted.length);
+    check(/nothing of this album waits/.test(p.hst(70).textContent) && b.disabled, "text " + p.hst(70).textContent);
+  },
+  async "held: pressing chosen but the download no longer waits (409)"() {
+    const p = load();
+    const b = p.hbtn(70, "heldpressing");
+    p.click(b);
+    p.click(b);
+    p.reply(200, { tracks: [{ slots: [{ state: "needs_a_decision" }] }] });
+    await flush();
+    p.reply(200, {});
+    await flush();
+    p.reply(409, { error: "this download does not wait for an import" });
+    await flush();
+    const t = p.hst(70).textContent;
+    check(/pressing chosen/.test(t) && /doesn't wait for an import any more/.test(t) && b.disabled, "409 " + t);
+  },
+  async "held: pressing refused, nothing imported, button back"() {
+    const p = load();
+    const b = p.hbtn(70, "heldpressing");
+    p.click(b);
+    p.click(b);
+    p.reply(200, { tracks: [{ slots: [{ state: "needs_a_decision" }] }] });
+    await flush();
+    p.reply(409, { error: "this album's edition is pinned" });
+    await flush();
+    check(p.posted.length === 2 && /edition is pinned/.test(p.hst(70).textContent) && !b.disabled, "refused " + p.hst(70).textContent);
+  },
+  async "held: Import anyway imports after a second press"() {
+    const p = load();
+    const b = p.hbtn(71, "heldimport");
+    p.click(b);
+    check(p.posted.length === 0 && /^Confirm: Import anyway/.test(b.textContent), "armed " + b.textContent);
+    p.advance(16000);
+    check(b.textContent === "Import anyway", "disarmed " + b.textContent);
+    p.click(b);
+    p.click(b);
+    const m = p.posted[0];
+    check(m && m.method === "POST" && m.path === "/api/v1/downloads/71/import", "call " + JSON.stringify(m));
+    p.reply(202, null);
+    await flush();
+    check(/import asked/.test(p.hst(71).textContent) && !/pressing/.test(p.hst(71).textContent) && b.disabled, "ok " + p.hst(71).textContent);
+  },
+  async "held: Import anyway on a settled download says so; a refusal can be retried"() {
+    const p = load();
+    const b = p.hbtn(71, "heldimport");
+    p.click(b);
+    p.click(b);
+    p.reply(404, { error: "no such download" });
+    await flush();
+    check(/doesn't wait for an import any more/.test(p.hst(71).textContent) && b.disabled, "404 " + p.hst(71).textContent);
+    const q = load();
+    const c = q.hbtn(71, "heldimport");
+    q.click(c);
+    q.click(c);
+    q.reply(403, null);
+    await flush();
+    check(/not allowed/.test(q.hst(71).textContent) && q.hst(71).classList.contains("err") && !c.disabled, "403 " + q.hst(71).textContent);
   },
 };
 
