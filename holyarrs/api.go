@@ -62,15 +62,33 @@ type Track struct {
 
 // Slot is one Version's place for a track (shows.EpisodeSlot). For a plugin
 // HolyArrs strips the file details: only the id, version, state and file id
-// arrive (discover.TrimEpisodeSlots).
+// arrive (discover.TrimEpisodeSlots). From 1.3.18 a slot whose file sits in
+// a folder the owner granted this plugin also carries PluginFile (where it
+// is) and File without its Library path (discover.AddPluginFiles).
 type Slot struct {
-	ID         int64  `json:"id"`
-	Version    string `json:"version"`
-	VersionID  int64  `json:"version_id"`
-	State      string `json:"state"`
-	StateLabel string `json:"state_label"`
-	FileID     *int64 `json:"file_id,omitempty"`
-	GoodEnough bool   `json:"good_enough"`
+	ID         int64       `json:"id"`
+	Version    string      `json:"version"`
+	VersionID  int64       `json:"version_id"`
+	State      string      `json:"state"`
+	StateLabel string      `json:"state_label"`
+	FileID     *int64      `json:"file_id,omitempty"`
+	GoodEnough bool        `json:"good_enough"`
+	PluginFile *PluginFile `json:"plugin_file,omitempty"`
+	File       *SlotFile   `json:"file,omitempty"`
+}
+
+// PluginFile is where a plugin finds a file: Path (forward slashes) under
+// its granted folder Folder, i.e. HOLYARRS_PLUGIN_FOLDER_<FOLDER>
+// (shows.PluginFile).
+type PluginFile struct {
+	Folder string `json:"folder"`
+	Path   string `json:"path"`
+}
+
+// SlotFile is the part of a linked file's record the plugin reads. HolyArrs
+// sends mediafiles.File, which has no JSON names ("Size").
+type SlotFile struct {
+	Size int64 `json:"Size"`
 }
 
 // AlbumDetail is GET /api/v1/albums/{id} (needs library.music.read):

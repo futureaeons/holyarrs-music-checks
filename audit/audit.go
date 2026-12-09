@@ -400,7 +400,12 @@ func (a *Auditor) checkJob(ctx context.Context, j state.Job) error {
 	if err := a.st.Finish(rec); err != nil {
 		return err
 	}
-	l.Info("checked", "result", v.Result, "ms", v.ElapsedMS)
+	attrs := []any{"result", v.Result, "ms", v.ElapsedMS}
+	if v.Locate != nil {
+		// files HolyArrs named (plugin_file) vs found by name and tags
+		attrs = append(attrs, "linked", v.Locate.By[musiccheck.ByLinked])
+	}
+	l.Info("checked", attrs...)
 	if a.cfg.OnVerdict != nil {
 		a.cfg.OnVerdict(Finding{Target: t, Verdict: v, Record: rec})
 	}
@@ -523,23 +528,30 @@ func (a *Auditor) pace(t time.Time) {
 	}
 }
 
-// engineCheck locates the album in the granted roots (the one where most
-// tracks were found wins) and runs the engine there. Found nowhere while a
-// root could not be listed is ErrUnreadable, not a verdict. A fail on
-// shape alone is checked against the album's other pressings.
+// engineCheck locates the album in the granted roots and runs the engine
+// there. Where HolyArrs says which files it linked (plugin_file, 1.3.18+),
+// the root holding most of them is used and those files are checked as
+// they are; otherwise the root where most tracks were found by name wins.
+// Found nowhere while a root could not be listed is ErrUnreadable, not a
+// verdict. A fail on shape alone is checked against the album's other
+// pressings.
 func (a *Auditor) engineCheck(ctx context.Context, t Target) (musiccheck.Verdict, error) {
 	tracks := EngineTracks(t.Tracks)
 	var best musiccheck.LocateResult
 	var bestFS fs.FS
 	bestN := -1
 	var readErr string
-	for _, r := range a.cfg.Roots {
-		loc := musiccheck.Locate(r.FS, t.Artist, t.Album.Name, t.Album.Year(), tracks)
-		if loc.ReadErr != "" && readErr == "" {
-			readErr = r.Name + ": " + loc.ReadErr
-		}
-		if n := found(loc); n > bestN {
-			best, bestFS, bestN = loc, r.FS, n
+	if lt, loc, fsys, ok := a.locateLinked(t.Tracks); ok {
+		tracks, best, bestFS, bestN = lt, loc, fsys, found(loc)
+	} else {
+		for _, r := range a.cfg.Roots {
+			loc := musiccheck.Locate(r.FS, t.Artist, t.Album.Name, t.Album.Year(), tracks)
+			if loc.ReadErr != "" && readErr == "" {
+				readErr = r.Name + ": " + loc.ReadErr
+			}
+			if n := found(loc); n > bestN {
+				best, bestFS, bestN = loc, r.FS, n
+			}
 		}
 	}
 	if bestN <= 0 && readErr != "" {
@@ -594,6 +606,29 @@ func (a *Auditor) engineCheck(ctx context.Context, t Target) (musiccheck.Verdict
 		v.Result = musiccheck.Unsure
 	}
 	return v, nil
+}
+
+// locateLinked places the album's tracks on the files HolyArrs linked,
+// in the granted root holding most of them (root order breaks a tie). ok
+// is false when no root the plugin was started with holds a linked file
+// that is still there.
+func (a *Auditor) locateLinked(ts []holyarrs.Track) ([]musiccheck.Track, musiccheck.LocateResult, fs.FS, bool) {
+	counts := linkCounts(ts)
+	if len(counts) == 0 {
+		return nil, musiccheck.LocateResult{}, nil, false
+	}
+	roots := slices.Clone(a.cfg.Roots)
+	slices.SortStableFunc(roots, func(x, y Root) int { return counts[y.Name] - counts[x.Name] })
+	for _, r := range roots {
+		if counts[r.Name] == 0 {
+			break
+		}
+		tracks := LinkedTracks(ts, r.Name)
+		if loc, ok := musiccheck.LocateLinked(r.FS, tracks); ok {
+			return tracks, loc, r.FS, true
+		}
+	}
+	return nil, musiccheck.LocateResult{}, nil, false
 }
 
 // majorityRelease is the release id more than half of the album folder's
@@ -735,8 +770,12 @@ func found(loc musiccheck.LocateResult) int {
 }
 
 // EngineTracks turns HolyArrs tracks into the engine's: dropped tracks left
-// out, HasFile/FileID from the first slot holding a file.
-func EngineTracks(ts []holyarrs.Track) []musiccheck.Track {
+// out, HasFile/FileID/Size from the first slot holding a file.
+func EngineTracks(ts []holyarrs.Track) []musiccheck.Track { return LinkedTracks(ts, "") }
+
+// LinkedTracks is EngineTracks with Linked set from each file's plugin_file
+// when it is in the granted folder named folder.
+func LinkedTracks(ts []holyarrs.Track, folder string) []musiccheck.Track {
 	var out []musiccheck.Track
 	for _, t := range ts {
 		if t.Dropped {
@@ -746,15 +785,55 @@ func EngineTracks(ts []holyarrs.Track) []musiccheck.Track {
 		if t.LengthMS != nil {
 			e.LengthMS = int64(*t.LengthMS)
 		}
-		for _, s := range t.Slots {
-			if s.FileID != nil {
-				e.HasFile, e.FileID = true, *s.FileID
-				break
+		if s := fileSlot(t); s != nil {
+			e.HasFile, e.FileID = true, *s.FileID
+			if s.File != nil {
+				e.Size = s.File.Size
+			}
+			if pf := s.PluginFile; pf != nil && folder != "" && pf.Folder == folder {
+				e.Linked = pf.Path
 			}
 		}
 		out = append(out, e)
 	}
 	return out
+}
+
+// fileSlot is the track's first slot holding a file (nil if none).
+func fileSlot(t holyarrs.Track) *holyarrs.Slot {
+	for i := range t.Slots {
+		if t.Slots[i].FileID != nil {
+			return &t.Slots[i]
+		}
+	}
+	return nil
+}
+
+// linkCounts counts the album's linked files (non-dropped tracks) by the
+// granted folder HolyArrs says they are in.
+func linkCounts(ts []holyarrs.Track) map[string]int {
+	n := map[string]int{}
+	for _, t := range ts {
+		if t.Dropped {
+			continue
+		}
+		if s := fileSlot(t); s != nil && s.PluginFile != nil && s.PluginFile.Path != "" {
+			n[s.PluginFile.Folder]++
+		}
+	}
+	return n
+}
+
+// LinkedFolder is the granted folder holding most of the album's linked
+// files, and how many (ties go to the first name; "", 0 if none).
+func LinkedFolder(ts []holyarrs.Track) (string, int) {
+	folder, top := "", 0
+	for f, n := range linkCounts(ts) {
+		if n > top || (n == top && f < folder) {
+			folder, top = f, n
+		}
+	}
+	return folder, top
 }
 
 // WhyMax caps Why: two or three albums still fit one 1000-character message.

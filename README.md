@@ -12,6 +12,8 @@ For each album HolyArrs imports, upgrades or finds in a Library folder, once its
 
 Each album ends up **pass**, **fail** or **unsure**. Unsure means the plugin could not tell, for example when the files could not be found (the sweep looks again for those on its next pass) or when they fit, or are tagged as, another pressing. It also covers an import that left audio files from the download unplaced while some of the album's tracks still have no file, even when the files that were placed are fine. It is shown, never messaged.
 
+**Which files**: on HolyArrs 1.3.18 or later the plugin checks the very files HolyArrs linked to each track, which HolyArrs tells it about for files inside the folders you gave it. If HolyArrs linked the wrong file (a remix in the album track's place, say), the length check says so and names what the file is tagged as. Tracks whose file is outside those folders, and older HolyArrs versions, fall back to finding the files by artist and album folder names and the files' tags and sizes.
+
 A slow **sweep** also checks the music you already have, newest artists first, during the sweep hours. Imports always go first. An album whose files have not changed since its last check is skipped. If a music folder can't be read at all (a network share dropping out), the check waits and runs again a few minutes later instead of giving a verdict.
 
 ## Before import

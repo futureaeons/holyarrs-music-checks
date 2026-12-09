@@ -1,10 +1,12 @@
 package musiccheck
 
-// Locate finds an album's files under a music folder, because HolyArrs
-// (1.3.6) gives plugins no file paths and no sizes: slots carry a file id
-// and a state only. It uses what a plugin does get: artist and album names,
-// the year, disc and track numbers, recording ids, and whether HolyArrs has
-// a file for each track.
+// Locate finds an album's files under a music folder by names and tags.
+// HolyArrs 1.3.6 gave plugins no file paths and no sizes; from 1.3.18 it
+// names the linked file of each track in a granted folder, and
+// LocateLinked (linked.go) uses that instead. Locate stays for tracks
+// HolyArrs gives no path for and for older HolyArrs. It uses the artist
+// and album names, the year, disc and track numbers, recording ids, sizes
+// when known, and whether HolyArrs has a file for each track.
 //
 // Order: artist folder by folded name, then album folder by name, then
 // tags inside the album folder (recording id + disc + track, then
@@ -35,12 +37,16 @@ type Track struct {
 	Name        string `json:"name,omitempty"`
 	LengthMS    int64  `json:"length_ms,omitempty"`
 	RecordingID string `json:"recording_id,omitempty"`
-	// Size of the file if known (0 = unknown). HolyArrs 1.3.6 doesn't give
-	// plugins sizes; kept so Locate is exact again if that changes.
+	// Size of the file if known (0 = unknown): HolyArrs gives a plugin the
+	// size of a linked file inside its granted folders (1.3.18+).
 	Size int64 `json:"size,omitempty"`
 	// HasFile: HolyArrs has a file for the track (the slot has a file id).
 	HasFile bool  `json:"has_file,omitempty"`
 	FileID  int64 `json:"file_id,omitempty"`
+	// Linked is where HolyArrs says the track's file is, relative to the
+	// folder being searched (its plugin_file path, 1.3.18+); "" when it
+	// didn't say. Only LocateLinked reads it.
+	Linked string `json:"linked,omitempty"`
 }
 
 // How a file was found (Located.By).
@@ -53,6 +59,7 @@ const (
 	ByTitle             = "title" // title tag, remaster suffix aside
 	ByPosition          = "disc+track"
 	ByFileName          = "file_name" // disc+track from the name; tags had none
+	ByLinked            = "holyarrs"  // the file HolyArrs linked to the track
 	NotFound            = "not_found"
 	NoFile              = "no_file" // HolyArrs has no file for the track
 )

@@ -36,6 +36,11 @@ import (
 //	                 answers, corpus/pressings.py) so the other-pressing
 //	                 check sees the albums' real pressings; without it the
 //	                 album read is a 404 and shape fails stand
+//	MCHECK_WANT      optional: want.json (the files HolyArrs linked, per
+//	                 track, relative to MCHECK_ROOT): each slot then carries
+//	                 plugin_file and the file's size as HolyArrs 1.3.18+
+//	                 sends them, so the audit checks the linked files
+//	                 instead of locating them by name
 //
 // Run it with -timeout 0: the corpus takes hours to decode.
 func TestCorpusRegression(t *testing.T) {
@@ -48,7 +53,17 @@ func TestCorpusRegression(t *testing.T) {
 		cases = shard(t, cases, s)
 	}
 	api := t.TempDir()
-	events := writeCorpusAPI(t, api, cases)
+	var links map[string][]*string
+	if p := os.Getenv("MCHECK_WANT"); p != "" {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(b, &links); err != nil {
+			t.Fatal(err)
+		}
+	}
+	events := writeCorpusAPI(t, api, cases, root, links)
 	if dir := os.Getenv("MCHECK_ALBUMS"); dir != "" {
 		n := 0
 		for _, cs := range cases {
@@ -204,8 +219,9 @@ func shard(t *testing.T, cases []corpusCase, s string) []corpusCase {
 
 // writeCorpusAPI writes the fake's answers in the 1.3.6 shapes (one artist
 // per distinct name, album id = case id) and returns one adopt line per
-// artist.
-func writeCorpusAPI(t *testing.T, dir string, cases []corpusCase) []byte {
+// artist. With links (want.json), a track's slot also gets plugin_file and
+// its file's size, when that file is under root, as 1.3.18+ sends them.
+func writeCorpusAPI(t *testing.T, dir string, cases []corpusCase, root string, links map[string][]*string) []byte {
 	t.Helper()
 	artistID := map[string]int64{}
 	albums := map[int64][]holyarrs.AlbumSummary{}
@@ -234,6 +250,13 @@ func writeCorpusAPI(t *testing.T, dir string, cases []corpusCase) []byte {
 				}
 				sl.FileID, sl.State = &fid, "in_library"
 				have++
+				if ps := links[strconv.FormatInt(cs.ID, 10)]; i < len(ps) && ps[i] != nil {
+					// HolyArrs sends plugin_file only for a file that is there
+					if fi, err := os.Stat(filepath.Join(root, filepath.FromSlash(*ps[i]))); err == nil {
+						sl.PluginFile = &holyarrs.PluginFile{Folder: "music", Path: *ps[i]}
+						sl.File = &holyarrs.SlotFile{Size: fi.Size()}
+					}
+				}
 			}
 			ht.Slots = []holyarrs.Slot{sl}
 			tracks = append(tracks, ht)
