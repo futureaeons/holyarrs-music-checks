@@ -97,12 +97,16 @@ func TestProblemList(t *testing.T) {
 // has.
 func TestPageFilters(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	body := string(Page(pageData(now), now))
+	page := Page(pageData(now), now)
+	v := readPage(t, page)
+	for id, want := range map[int64][3]string{1: {"fail", "damaged", "replace"}, 2: {"fail", "length", "source"}, 3: {"unsure", "pressing", "pressing"}, 4: {"unsure", "notfound", "rescan"}} {
+		c := v.card(t, id)
+		if got := [3]string{c.Result, strings.Join(c.Tags, " "), c.Step}; got != want {
+			t.Fatalf("%d: %v want %v", id, got, want)
+		}
+	}
+	body := string(page)
 	for _, s := range []string{
-		`data-album="1" data-result="fail" data-tags="damaged" data-step="replace"`,
-		`data-album="2" data-result="fail" data-tags="length" data-step="source"`,
-		`data-album="3" data-result="unsure" data-tags="pressing" data-step="pressing"`,
-		`data-album="4" data-result="unsure" data-tags="notfound" data-step="rescan"`,
 		`data-filter="tag" data-value="damaged" aria-pressed="false" title="A file fails its own integrity check: cut short, broken frames or junk data.">Damaged files <span class="n">1</span>`,
 		`data-filter="step" data-value="pressing"`,
 		`<span class="shown">4</span> of 4 shown`,
@@ -116,9 +120,9 @@ func TestPageFilters(t *testing.T) {
 			t.Fatalf("chip for a problem no album has: %s", s)
 		}
 	}
-	// Searching works on the lower-cased names, escaped.
-	if !strings.Contains(body, `data-name="lab &#34;lanterns&#34; &lt;i&gt; – look only"`) {
-		t.Fatal("search name")
+	// Search works on the names as they are (the script lower-cases them).
+	if c := v.card(t, 2); c.Artist != `Lab "Lanterns" <i>` || c.Name != "Look Only" {
+		t.Fatalf("names %q %q", c.Artist, c.Name)
 	}
 }
 

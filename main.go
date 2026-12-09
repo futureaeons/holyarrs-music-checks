@@ -40,7 +40,7 @@ import (
 )
 
 // version is the plugin's version; holyarrs-plugin.json says the same.
-const version = "0.15.0"
+const version = "0.17.0"
 
 const userAgent = "holyarrs-music-checks/" + version + " ( https://github.com/futureaeons/holyarrs-music-checks )"
 
@@ -317,6 +317,9 @@ func run(ctx context.Context, log *slog.Logger, getenv func(string) string, stdi
 			log.Error("import checks stopped", "err", err)
 		}
 	}()
+	if _, err := a.RecheckOutdated(); err != nil {
+		log.Warn("could not queue re-checks of outdated fails", "err", err)
+	}
 	err = a.Run(ctx)
 	if errors.Is(err, holyarrs.ErrRevoked) {
 		return errors.New("HolyArrs no longer accepts this plugin's token; it gives a new one when it starts the plugin again")

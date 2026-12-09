@@ -60,6 +60,9 @@ type Verdict struct {
 	// OtherPressing is set by the caller when the files fail only on shape
 	// and fit another pressing of the album (see ShapeOnlyFail).
 	OtherPressing *PressingFit `json:"other_pressing,omitempty"`
+	// Score is how intact the files are (see Score); nil when no file was
+	// found or the check was cut short.
+	Score *Score `json:"score,omitempty"`
 	// ReadErr: a folder could not be listed (LocateResult.ReadErr).
 	ReadErr   string `json:"read_error,omitempty"`
 	ElapsedMS int64  `json:"elapsed_ms"`
@@ -203,6 +206,7 @@ func CheckAlbum(ctx context.Context, fsys fs.FS, loc LocateResult, album *Album,
 		parts = append(parts, id.Status)
 	}
 
+	v.Score = score(loc, &v, opt)
 	v.Result = worst(parts...)
 	if v.Result == Pass && unverified == len(v.Files) && (v.Shape == nil || v.Shape.Status != Pass) && (v.Identity == nil || v.Identity.Status != Pass) {
 		v.Result = Unsure

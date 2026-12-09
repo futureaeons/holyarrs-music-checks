@@ -3,6 +3,7 @@ package report
 import (
 	"bytes"
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"html"
 	"slices"
@@ -142,13 +143,18 @@ func num(n int) string {
 	return b.String()
 }
 
-// pageMax caps the rows on the page; HolyArrs takes up to 16 MiB a file.
-const pageMax = 5000
+// pageBytesMax caps the whole page. A page file goes back to HolyArrs as
+// base64 inside a JSON answer, and HolyArrs refuses any API request body
+// over 1 MiB with 413 (cmd/holyarrs/httpguard.go maxBody at 1.3.32), so
+// the page must stay under 3/4 of that with room for the JSON around it.
+const pageBytesMax = 760_000
 
 // Page is the findings page: every fail and unsure album as a card, quick
 // fixes first, with filters by result, problem and next step and a search
-// by name, all run by the page's own script (it has no network). Every
-// library string is escaped. Its look follows HolyArrs' own (tokens.css at
+// by name, all run by the page's own script (it has no network). The cards
+// are built by that script from one compact data object (pageModel, 0.17.0)
+// with text only, so every finding fits the size cap and every library
+// string stays text. Its look follows HolyArrs' own (tokens.css at
 // 1.3.17): the frame can't read the app's theme, so it follows the
 // system's light or dark.
 func Page(d state.Data, now time.Time) []byte {
@@ -196,53 +202,255 @@ func Page(d state.Data, now time.Time) []byte {
 	fmt.Fprintf(&b, `<div class="stat"><span class="big">%s</span><span class="lbl"><span class="dot"></span>Not checkable</span></div>`, num(n["unknown"]))
 	b.WriteString(`</div>`)
 
+	var tail bytes.Buffer
+	gateSection(&tail, d)
+	writeNotes(&tail)
 	if len(fs) == 0 {
 		b.WriteString(`<div class="none"><h2>Nothing to look at</h2><p>Every album checked so far passed, or could not be checked at all.</p></div>`)
-	} else {
-		// Filters.
-		b.WriteString(`<div class="bar" role="search"><div class="seg" role="radiogroup" aria-label="Result">`)
-		for _, s := range []struct{ v, label string }{{"all", "All"}, {"unsure", "Unsure"}, {"fail", "Failed"}} {
-			c := len(fs)
-			if s.v != "all" {
-				c = n[s.v]
-			}
-			fmt.Fprintf(&b, `<button type="button" role="radio" aria-checked="%t" data-filter="result" data-value="%s">%s <span class="n">%d</span></button>`, s.v == "all", s.v, s.label, c)
+		b.Write(tail.Bytes())
+		data, _ := pageModel(nil, nil, pageBytesMax)
+		writeScript(&b, data)
+		return b.Bytes()
+	}
+	// Filters.
+	b.WriteString(`<div class="bar" role="search"><div class="seg" role="radiogroup" aria-label="Result">`)
+	for _, s := range []struct{ v, label string }{{"all", "All"}, {"unsure", "Unsure"}, {"fail", "Failed"}} {
+		c := len(fs)
+		if s.v != "all" {
+			c = n[s.v]
 		}
-		b.WriteString(`</div><label class="search"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"></circle><path d="M20 20l-4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path></svg>` +
-			`<input type="search" class="q" placeholder="Filter by artist or album" aria-label="Filter by artist or album" autocomplete="off" spellcheck="false"></label>` +
-			`<select class="sort" aria-label="Order"><option value="suggested">Quick fixes first</option><option value="newest">Newest first</option><option value="artist">Artist A to Z</option></select></div>`)
-		facet := func(label, key string, list []Problem, counts map[string]int) {
-			fmt.Fprintf(&b, `<div class="facet"><span class="fl">%s</span><div class="chips">`, label)
-			for _, p := range list {
-				if counts[p.ID] == 0 {
-					continue
-				}
-				fmt.Fprintf(&b, `<button type="button" class="chip" data-filter="%s" data-value="%s" aria-pressed="false" title="%s">%s <span class="n">%d</span></button>`,
-					key, p.ID, html.EscapeString(p.Hint), html.EscapeString(p.Label), counts[p.ID])
+		fmt.Fprintf(&b, `<button type="button" role="radio" aria-checked="%t" data-filter="result" data-value="%s">%s <span class="n">%d</span></button>`, s.v == "all", s.v, s.label, c)
+	}
+	b.WriteString(`</div><label class="search"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"></circle><path d="M20 20l-4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path></svg>` +
+		`<input type="search" class="q" placeholder="Filter by artist or album" aria-label="Filter by artist or album" autocomplete="off" spellcheck="false"></label>` +
+		`<select class="sort" aria-label="Order"><option value="suggested">Quick fixes first</option><option value="worst">Worst first</option><option value="damaged">Most damaged files first</option><option value="newest">Newest first</option><option value="artist">Artist A to Z</option></select></div>`)
+	facet := func(label, key string, list []Problem, counts map[string]int) {
+		fmt.Fprintf(&b, `<div class="facet"><span class="fl">%s</span><div class="chips">`, label)
+		for _, p := range list {
+			if counts[p.ID] == 0 {
+				continue
 			}
-			b.WriteString(`</div></div>`)
+			fmt.Fprintf(&b, `<button type="button" class="chip" data-filter="%s" data-value="%s" aria-pressed="false" title="%s">%s <span class="n">%d</span></button>`,
+				key, p.ID, html.EscapeString(p.Hint), html.EscapeString(p.Label), counts[p.ID])
 		}
-		facet("Problem", "tag", Problems, pc)
-		facet("Next step", "step", Steps, sc)
-		shown := min(len(fs), pageMax)
-		fmt.Fprintf(&b, `<p class="showing" aria-live="polite"><span class="shown">%d</span> of %d shown <button type="button" class="clear" data-filter="clear" hidden>Clear filters</button></p>`, shown, shown)
+		b.WriteString(`</div></div>`)
+	}
+	facet("Problem", "tag", Problems, pc)
+	facet("Next step", "step", Steps, sc)
 
-		// The findings.
-		b.WriteString(`<div class="list">`)
-		for _, a := range fs[:min(len(fs), pageMax)] {
-			row(&b, a, pend[a.ID])
-		}
-		b.WriteString(`</div><div class="none empty" hidden><h2>No matches</h2><p>No album fits these filters. <button type="button" class="clear" data-filter="clear">Clear filters</button></p></div>`)
-		if len(fs) > pageMax {
-			fmt.Fprintf(&b, `<p class="note">%d more not shown.</p>`, len(fs)-pageMax)
+	// The findings, as data for the script, as many as fit the size cap
+	// once everything else is counted: all of them unless the library is
+	// huge (TestPageCarriesEveryFinding), else the last in the order above
+	// are left out and counted.
+	budget := pageBytesMax - b.Len() - tail.Len() - len(pageScript) - 2048
+	data, shown := pageModel(fs, pend, budget)
+	fmt.Fprintf(&b, `<p class="showing" aria-live="polite"><span class="shown">%d</span> of %d shown <button type="button" class="clear" data-filter="clear" hidden>Clear filters</button></p>`, shown, shown)
+	b.WriteString(`<div class="list"></div><div class="none empty" hidden><h2>No matches</h2><p>No album fits these filters. <button type="button" class="clear" data-filter="clear">Clear filters</button></p></div>`)
+	if more := len(fs) - shown; more > 0 {
+		fmt.Fprintf(&b, `<p class="note">%s more not shown: HolyArrs takes a plugin page of up to 1 MB. They show here as others are fixed; these are the last in Quick fixes first order.</p>`, num(more))
+	}
+	b.Write(tail.Bytes())
+	writeScript(&b, data)
+	return b.Bytes()
+}
+
+// writeScript ends the page: the script, called with the findings data.
+// The data is JSON as Go writes it (<, > and & escaped), so it never holds
+// "</" and is a plain JavaScript value.
+func writeScript(b *bytes.Buffer, data []byte) {
+	b.WriteString("<script>" + pageScript + "(")
+	b.Write(data)
+	b.WriteString(");</script></body></html>")
+}
+
+// interner numbers strings in first-use order; the page writes each once.
+// The first entry is the empty string (index 0 = none).
+type interner struct {
+	list  [][]byte // each entry as JSON
+	at    map[string]int
+	bytes int // what the list takes in the data, commas included
+}
+
+func newInterner(first string, enc []byte) *interner {
+	return &interner{list: [][]byte{enc}, at: map[string]int{first: 0}, bytes: len(enc)}
+}
+
+// id is s's index, adding it (written as enc) if it is new.
+func (in *interner) id(s string, enc []byte) int {
+	if i, ok := in.at[s]; ok {
+		return i
+	}
+	in.at[s] = len(in.list)
+	in.list = append(in.list, enc)
+	in.bytes += len(enc) + 1
+	return len(in.list) - 1
+}
+
+// undo drops every entry from index n on (a card that didn't fit).
+func (in *interner) undo(n int, keys []string) {
+	for _, k := range keys {
+		if in.at[k] >= n {
+			delete(in.at, k)
 		}
 	}
-	gateSection(&b, d)
+	for _, e := range in.list[n:] {
+		in.bytes -= len(e) + 1
+	}
+	in.list = in.list[:n]
+}
+
+func jsonOf(v any) []byte {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err) // strings, numbers and slices of them only
+	}
+	return b
+}
+
+// pageModel is the findings as the page's script reads them, and how many
+// of fs it holds (it stops before the one that would take it past budget
+// bytes):
+//
+//	{"s": [strings, "" first], "a": [button lists], "c": [cards],
+//	 "w": {result: word}, "t": {problem: label}, "more": not shown}
+//
+// A button is [kind, class, label, title, confirm 1/0]; list 0 is none. A
+// card is an array, its fields in this order (s = index into "s"):
+//
+//	0 album id, 1 artist id, 2 result s, 3 album name, 4 artist s,
+//	5 problem ids s (space-separated), 6 next step s, 7 checked at (unix),
+//	8 reason s, 9 checked at as text, 10 folder note s,
+//	11 score [album, files (-1 none), damaged, checked, exact 1/0], or the
+//	   no-score text s, 12 details [label s, text, ...], 13 button list,
+//	14 advice s, 15 pending s, 16 pressing id (0 none),
+//	17 the Why for Turn down's reason ("" when the card has no Turn down)
+func pageModel(fs []state.Album, pend map[int64]string, budget int) ([]byte, int) {
+	strs := newInterner("", []byte(`""`))
+	acts := newInterner("", []byte(`[]`))
+	var keys []string // what this card added to strs/acts, for undo
+	sid := func(s string) int {
+		if _, ok := strs.at[s]; !ok {
+			keys = append(keys, s)
+		}
+		return strs.id(s, jsonOf(s))
+	}
+	words := map[string]string{"fail": resultWord("fail"), "unsure": resultWord("unsure")}
+	labels := map[string]string{}
+	for _, p := range Problems {
+		labels[p.ID] = p.Label
+	}
+	fixed := len(jsonOf(words)) + len(jsonOf(labels)) + 64
+	var cards [][]byte
+	cardBytes := 0
+	for _, a := range fs {
+		keys = keys[:0]
+		sn, an := len(strs.list), len(acts.list)
+		c := card(a, pend[a.ID], sid, func(list [][]any) int {
+			if len(list) == 0 {
+				return 0
+			}
+			enc := jsonOf(list)
+			if _, ok := acts.at[string(enc)]; !ok {
+				keys = append(keys, string(enc))
+			}
+			return acts.id(string(enc), enc)
+		})
+		if fixed+strs.bytes+acts.bytes+cardBytes+len(c)+1 > budget {
+			strs.undo(sn, keys)
+			acts.undo(an, keys)
+			break
+		}
+		cards = append(cards, c)
+		cardBytes += len(c) + 1
+	}
+	var b bytes.Buffer
+	b.WriteString(`{"s":[`)
+	b.Write(bytes.Join(strs.list, []byte(",")))
+	b.WriteString(`],"a":[`)
+	b.Write(bytes.Join(acts.list, []byte(",")))
+	b.WriteString(`],"c":[`)
+	b.Write(bytes.Join(cards, []byte(",")))
+	fmt.Fprintf(&b, `],"w":%s,"t":%s,"more":%d}`, jsonOf(words), jsonOf(labels), len(fs)-len(cards))
+	return b.Bytes(), len(cards)
+}
+
+// card is one finding for pageModel (fields there). sid interns a string,
+// aid a button list. pending is "" or why its buttons are held back.
+func card(a state.Album, pending string, sid func(string) int, aid func([][]any) int) []byte {
+	artist, name := a.Artist, a.Name
+	if artist == "" {
+		artist = fmt.Sprintf("Artist %d", a.ArtistID)
+	}
+	if name == "" {
+		name = fmt.Sprintf("Album %d", a.ID)
+	}
+	var score any
+	if s, exact, ok := ScoreOf(a); ok {
+		as, _ := s.AlbumScore()
+		fs := -1
+		if n, ok := s.FilesScore(); ok {
+			fs = n
+		}
+		score = []int{as, fs, s.Damaged, s.Checked, btoi(exact)}
+	} else {
+		score = sid(noScore(a.Why, exact))
+	}
+	parts := []any{}
+	for _, p := range splitWhy(a.Why) {
+		parts = append(parts, sid(p.Label), p.Text)
+	}
+	var buttons [][]any
+	turnDown := false
+	if pending == "" {
+		for _, x := range Recommend(a) {
+			cls := "btn"
+			switch x.Kind {
+			case ActPressing, ActTurnDown:
+				cls += " primary"
+			case ActRecheck:
+				cls += " plain"
+			}
+			// The pressing's label is on the "Fits another pressing" line
+			// beside the button; on the button it wrapped to three lines.
+			label, title := x.Label, ""
+			if x.Kind == ActPressing {
+				label, title = "Use this pressing", x.Label
+			}
+			turnDown = turnDown || x.Kind == ActTurnDown
+			buttons = append(buttons, []any{x.Kind, cls, label, title, btoi(x.Confirm)})
+		}
+	}
+	reason := ""
+	if turnDown {
+		reason = why(a)
+	}
+	return jsonOf([]any{
+		a.ID, a.ArtistID, sid(a.Result), name, sid(artist),
+		sid(strings.Join(ProblemsOf(a), " ")), sid(StepOf(a)), a.CheckedAt.Unix(),
+		sid(reasonLabel(a.Reason)), a.CheckedAt.Format("2 Jan 15:04"), sid(folderNote(a)),
+		score, parts, aid(buttons),
+		sid(Advice(a)), sid(pending), a.PressingID, reason,
+	})
+}
+
+// noScore is what a card with no score says instead: Re-check for one
+// (an older verdict with no total to estimate from), or why there is none.
+func noScore(why string, exact bool) string {
+	switch {
+	case strings.Contains(why, "couldn't find the files") || strings.Contains(why, "none found in the music folders"):
+		return "none: the files weren't found"
+	case exact:
+		return "none: nothing could be checked"
+	}
+	return "none yet: Re-check for one"
+}
+
+// writeNotes is the page's footer notes.
+func writeNotes(b *bytes.Buffer) {
 	b.WriteString(`<footer class="notes"><p>Unsure albums are never messaged. Identity is not checked for M4A, Opus and APE files (no decoder in the sandbox).</p>` +
+		`<p>Album is how much of the album is whole, out of 100: a damaged or cut-short file, a track missing from a download or another recording costs a whole track; a wrong length or a file not found in the library half; a moved boundary a quarter; a length another pressing explains nothing. Files is the share of files that decode cleanly. ≈ marks an estimate from a check before 0.16.0; a Re-check gives the exact figure.</p>` +
 		`<p>The buttons act in HolyArrs through the plugin and need your own permission too; nothing happens until you press one. ` +
 		`The buttons that change what HolyArrs picks ask for a second press, and the search never grabs. While a re-check is pending the page updates itself every 30 seconds, for up to 9 minutes after it was opened.</p></footer>`)
-	b.WriteString("<script>" + pageScript + "</script></body></html>")
-	return b.Bytes()
 }
 
 // gateShown is how many import checks the page lists, newest first.
@@ -366,52 +574,6 @@ func heldNote(pressing bool) string {
 	return s + " To turn the download down or search again, use its card in Review."
 }
 
-// row writes one finding's card.
-// pending is "" or why its fix buttons are held back (see pendingOf).
-func row(b *bytes.Buffer, a state.Album, pending string) {
-	tags := ProblemsOf(a)
-	step := StepOf(a)
-	artist, name := a.Artist, a.Name
-	if artist == "" {
-		artist = fmt.Sprintf("Artist %d", a.ArtistID)
-	}
-	if name == "" {
-		name = fmt.Sprintf("Album %d", a.ID)
-	}
-	tone := "wait"
-	if a.Result == "fail" {
-		tone = "fail"
-	}
-	pc, pa := "", ""
-	if pending != "" {
-		pc, pa = " pending", ` data-pending="1"`
-	}
-	fmt.Fprintf(b, `<article class="row %s%s" data-album="%d" data-result="%s" data-tags="%s" data-step="%s" data-when="%d" data-name="%s"%s>`,
-		tone, pc, a.ID, html.EscapeString(a.Result), strings.Join(tags, " "), step, a.CheckedAt.Unix(),
-		html.EscapeString(strings.ToLower(artist+" – "+name)), pa)
-	fmt.Fprintf(b, `<div class="body"><div class="head"><span class="pill %s"><span class="dot"></span>%s</span><h3><span class="album">%s</span> <span class="by">%s</span></h3></div>`,
-		tone, resultWord(a.Result), html.EscapeString(name), html.EscapeString(artist))
-	b.WriteString(`<ul class="tags">`)
-	for _, t := range tags {
-		fmt.Fprintf(b, `<li class="tag t-%s">%s</li>`, t, html.EscapeString(problemLabel(t)))
-	}
-	b.WriteString(`</ul>`)
-	if parts := splitWhy(a.Why); len(parts) > 0 {
-		b.WriteString(`<dl class="why">`)
-		for _, p := range parts {
-			fmt.Fprintf(b, `<div><dt>%s</dt><dd>%s</dd></div>`, html.EscapeString(p.Label), html.EscapeString(p.Text))
-		}
-		b.WriteString(`</dl>`)
-	}
-	meta := []string{reasonLabel(a.Reason), "checked " + a.CheckedAt.Format("2 Jan 15:04")}
-	if n := folderNote(a); n != "" {
-		meta = append(meta, n)
-	}
-	fmt.Fprintf(b, `<p class="meta">%s</p></div>`, html.EscapeString(strings.Join(meta, " · ")))
-	b.WriteString(actionsCell(a, pending))
-	b.WriteString(`</article>`)
-}
-
 // pendingOf maps each album with a Re-check the owner pressed (forced) that
 // hasn't run yet to what the card says instead of its buttons: pressing
 // a fix again then would only repeat it (seen live: 8 of 10 presses on
@@ -439,50 +601,6 @@ func btoi(b bool) int {
 		return 1
 	}
 	return 0
-}
-
-// actionsCell is a finding's actions: its recommended steps as buttons in
-// order (a one-press pressing fix stands out), the data the script needs,
-// and a status line. A pending card shows why instead of buttons.
-func actionsCell(a state.Album, pending string) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, `<div class="act" data-album="%d" data-artist="%d"`, a.ID, a.ArtistID)
-	if a.PressingID > 0 {
-		fmt.Fprintf(&b, ` data-pressing="%d"`, a.PressingID)
-	}
-	fmt.Fprintf(&b, ` data-why="%s">`, html.EscapeString(why(a)))
-	if as := Recommend(a); len(as) > 0 && pending == "" {
-		b.WriteString(`<div class="btns">`)
-		for _, x := range as {
-			cls := "btn"
-			switch x.Kind {
-			case ActPressing, ActTurnDown:
-				cls += " primary"
-			case ActRecheck:
-				cls += " plain"
-			}
-			confirm := ""
-			if x.Confirm {
-				confirm = ` data-confirm="1"`
-			}
-			// The pressing's label is on the "Fits another pressing" line
-			// beside the button; on the button it wrapped to three lines.
-			label, title := x.Label, ""
-			if x.Kind == ActPressing {
-				label, title = "Use this pressing", fmt.Sprintf(` title="%s"`, html.EscapeString(x.Label))
-			}
-			fmt.Fprintf(&b, `<button type="button" class="%s" data-act="%s"%s%s>%s</button>`, cls, x.Kind, confirm, title, html.EscapeString(label))
-		}
-		b.WriteString(`</div>`)
-	}
-	if s := Advice(a); s != "" {
-		fmt.Fprintf(&b, `<p class="advice">%s</p>`, html.EscapeString(s))
-	}
-	if pending != "" {
-		fmt.Fprintf(&b, `<p class="queued">%s</p>`, html.EscapeString(pending))
-	}
-	b.WriteString(`<span class="st" role="status"></span></div>`)
-	return b.String()
 }
 
 // pageCSS is HolyArrs' look (app/frontend/src/lib/core/tokens.css and the
@@ -529,6 +647,10 @@ const pageCSS = `:root{--font-ui:'Geist Variable','Geist',-apple-system,BlinkMac
 	`.tag{display:inline-flex;align-items:center;height:20px;padding:0 6px;border-radius:5px;border:1px solid var(--line-strong);color:var(--text-muted);font:600 11px/1.25 var(--font-ui);letter-spacing:.01em;white-space:nowrap}` +
 	`.tag.t-pressing{border-color:transparent;background:color-mix(in srgb,var(--info) 14%,transparent);color:var(--info-text)}` +
 	`.tag.t-damaged,.tag.t-recording{border-color:transparent;background:color-mix(in srgb,var(--fail) 12%,transparent);color:var(--fail-text)}` +
+	`.scores{display:flex;flex-wrap:wrap;align-items:center;gap:4px 20px}.scores.na{color:var(--text-muted)}.ap{color:var(--text-muted);font-weight:500}` +
+	`.sc{display:inline-flex;align-items:center;gap:8px;font:500 14px/1.45 var(--font-ui)}.sl{color:var(--text-muted)}.sd{color:var(--text-muted);font-size:13px}` +
+	`.meter{width:72px;height:6px;border-radius:3px;background:var(--surface-3);overflow:hidden;flex:none}.meter i{display:block;height:100%;background:var(--text-faint)}` +
+	`.b-ok .meter i{background:var(--ok)}.b-wait .meter i{background:var(--wait)}.b-fail .meter i{background:var(--fail)}.sv{min-width:2.2em;font-weight:700}.b-fail .sv{color:var(--fail-text)}.b-wait .sv{color:var(--wait-text)}` +
 	`.why{display:grid;gap:4px;margin-top:10px}.why div{display:grid;grid-template-columns:minmax(90px,170px) minmax(0,1fr);gap:2px 12px}` +
 	`dt{color:var(--text-muted);font:500 13px/1.45 var(--font-ui)}dd{font:400 14px/1.45 var(--font-ui);overflow-wrap:anywhere}` +
 	`.meta{margin-top:10px;color:var(--text-muted);font:500 12px/1.3 var(--font-ui)}` +

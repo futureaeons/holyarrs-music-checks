@@ -421,9 +421,14 @@ func TestPageServedEscaped(t *testing.T) {
 		t.Fatalf("%v %+v", err, a)
 	}
 	body := string(a.Data.Body)
-	// The page's own script is the only <script>; the library's is text.
-	if strings.Contains(body, "<script>alert") || strings.Count(body, "<script>") > 1 || !strings.Contains(body, "&lt;script&gt;") || !strings.Contains(body, `data-result="unsure"`) || !strings.Contains(body, `data-result="fail"`) {
+	// The page's own script is the only <script>; the library's is text in
+	// the page data (JSON with < and > escaped).
+	if strings.Contains(body, "<script>alert") || strings.Count(body, "<script>") > 1 || !strings.Contains(body, `\u003cscript\u003e`) {
 		t.Fatalf("page:\n%s", body)
+	}
+	v := readPage(t, a.Data.Body)
+	if c := v.card(t, 9001); c.Result != "fail" || len(c.Parts) == 0 || !strings.Contains(c.Parts[0][1], "<script>alert(1)</script>") || v.card(t, 9002).Result != "unsure" {
+		t.Fatalf("cards %+v", v.Cards)
 	}
 	if !strings.HasPrefix(body, "<!doctype html>") || len(a.Data.Body) > 16<<20 {
 		t.Fatal("not a page")

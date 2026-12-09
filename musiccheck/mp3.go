@@ -81,22 +81,47 @@ func mp3CRC16(data []byte) uint16 {
 	return crc
 }
 
-// mp3Bounds returns where the audio frames start and end: after a leading
-// ID3v2 tag, before the trailing tags (ID3v1, APEv2, Lyrics3 v1/v2, in any
-// stacking order). tail names the trailing tags found, "" if none.
-func mp3Bounds(f io.ReaderAt, size int64) (start, end int64, tail string) {
-	end = size
+// mp3Lead returns where the leading ID3v2 tags end and how many there are.
+// The first tag is taken as found (the decoder has always done so); every
+// further one must have a version of 2 to 4, synchsafe size bytes and end
+// inside the file, or it is left as data before the first frame.
+func mp3Lead(f io.ReaderAt, size int64) (start int64, n int) {
 	var hb [10]byte
-	if n, _ := f.ReadAt(hb[:], 0); n == 10 && string(hb[:3]) == "ID3" {
+	for {
+		if got, _ := f.ReadAt(hb[:], start); got != 10 || string(hb[:3]) != "ID3" {
+			break
+		}
+		if n > 0 && (hb[3] < 2 || hb[3] > 4 || hb[6]|hb[7]|hb[8]|hb[9] >= 0x80) {
+			break
+		}
 		sz := int64(hb[6]&0x7f)<<21 | int64(hb[7]&0x7f)<<14 | int64(hb[8]&0x7f)<<7 | int64(hb[9]&0x7f)
-		start = 10 + sz
+		next := start + 10 + sz
 		if hb[5]&0x10 != 0 { // footer present
-			start += 10
+			next += 10
+		}
+		if n > 0 && next > size {
+			break
+		}
+		start, n = next, n+1
+		if start >= size {
+			break
 		}
 	}
 	if start > size {
 		start = size
 	}
+	return start, n
+}
+
+// mp3Bounds returns where the audio frames start and end: after the
+// leading ID3v2 tags, before the trailing tags (ID3v1, APEv2, Lyrics3
+// v1/v2, in any stacking order). tail names the trailing tags found, ""
+// if none. A tagger that writes a new ID3v2 tag in front of the old one
+// leaves two (or more) back to back; each one after the first must be a
+// well-formed header whose tag ends inside the file (id3s counts them).
+func mp3Bounds(f io.ReaderAt, size int64) (start, end int64, tail string) {
+	start, _ = mp3Lead(f, size)
+	end = size
 	var tags []string
 	var t [3]byte
 	if end-start >= 128 {
@@ -173,20 +198,46 @@ func tailTagLen(f io.ReaderAt, start, end int64) (t tailTag) {
 	return t
 }
 
+// mp3Trailer names the data between the last MP3 frame and the trailing
+// tags when it is known not to be audio: zero padding (taggers that pad
+// before ID3v1) or a MusicMatch Jukebox tag. "" means unknown data.
+func mp3Trailer(f io.ReaderAt, off int64, n int) string {
+	if n > 1<<20 {
+		return ""
+	}
+	b := make([]byte, n)
+	if got, _ := f.ReadAt(b, off); got != n {
+		return ""
+	}
+	switch {
+	case len(bytes.Trim(b, "\x00")) == 0:
+		return "zero padding"
+	case bytes.Contains(b, []byte("Brava Software Inc.")) && bytes.Contains(b, []byte("18273645")):
+		return "MusicMatch tag"
+	}
+	return ""
+}
+
 // checkMP3 walks every frame header (sync, alignment, truncation, junk
 // between frames, Xing/Info frame count, CRC where present), then decodes
 // the whole file with go-mp3. A single flipped bit inside a frame without
 // a CRC passes: MP3 has nothing to catch it.
 func checkMP3(f file, size int64, r *FileResult, sink PCMSink) {
 	start, end, tail := mp3Bounds(f, size)
+	if _, id3s := mp3Lead(f, size); id3s > 1 {
+		r.note("%d ID3v2 tags before the audio (a tagger added one in front of the old)", id3s)
+	}
 	br := bufio.NewReaderSize(io.NewSectionReader(f, start, end-start), 64<<10)
 	var (
 		frames, junk, lead, leadJunk, crcFrames, crcBad int
+		trail                                           int   // junk since the last frame
+		pos                                             int64 // offset of hb in the file
 		xing                                            = -1
 		first                                           mp3Header
 		truncated, orphanVBR                            bool
 		cutHave, cutWant                                int
 	)
+	pos = start
 	for {
 		hb, _ := br.Peek(4)
 		if len(hb) == 0 {
@@ -202,8 +253,12 @@ func checkMP3(f file, size int64, r *FileResult, sink PCMSink) {
 			case len(nb) >= h.size+4:
 				// the next header must line up, so stray 0xFFE bits in junk
 				// don't count as a frame
+				// ...unless this is the last frame, followed only by
+				// padding or a tag mp3Trailer knows
 				if _, ok2 := parseMP3Header(nb[h.size:]); !ok2 {
-					ok = false
+					last := frames > 0 && h.samples == first.samples && h.rate == first.rate &&
+						mp3Trailer(f, pos+int64(h.size), int(end-pos)-h.size) != ""
+					ok = last
 				}
 			}
 			if truncated {
@@ -224,9 +279,10 @@ func checkMP3(f file, size int64, r *FileResult, sink PCMSink) {
 				}
 				leadJunk++
 			default:
-				junk++
+				trail++
 			}
 			_, _ = br.Discard(1)
+			pos++
 			continue
 		}
 		if frames == 0 && xing < 0 {
@@ -243,6 +299,7 @@ func checkMP3(f file, size int64, r *FileResult, sink PCMSink) {
 						xing = -2 // header without a frame count
 					}
 					_, _ = br.Discard(h.size) // the Xing frame carries no audio
+					pos += int64(h.size)
 					continue
 				}
 			}
@@ -258,7 +315,10 @@ func checkMP3(f file, size int64, r *FileResult, sink PCMSink) {
 			}
 		}
 		frames++
+		junk += trail // junk with a frame after it is between frames
+		trail = 0
 		_, _ = br.Discard(h.size)
+		pos += int64(h.size)
 	}
 	if frames == 0 {
 		r.fail("no MP3 audio frames found")
@@ -301,6 +361,16 @@ func checkMP3(f file, size int64, r *FileResult, sink PCMSink) {
 	}
 	if tail != "" {
 		r.note("trailing tags: %s", tail)
+	}
+	if trail > 0 {
+		// after the last frame, before the trailing tags (or the end)
+		switch what := mp3Trailer(f, end-int64(trail), trail); {
+		case what != "":
+			r.note("%s after the last frame (%d bytes)", what, trail)
+		default:
+			r.fail("%d bytes of non-audio data after the last frame", trail)
+			clean = false
+		}
 	}
 	if junk > 0 {
 		r.fail("%d bytes of non-audio data between frames", junk)

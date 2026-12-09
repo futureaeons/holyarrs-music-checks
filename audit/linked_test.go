@@ -63,10 +63,17 @@ func linkedRig(t *testing.T, roots []Root) (*rig, func() []Finding) {
 		mu.Unlock()
 	}
 	r.a = New(r.st, r.c, r.cfg)
+	// OnVerdict runs just after the record is saved, so a caller that
+	// has seen the record waits briefly for it
 	return r, func() []Finding {
-		mu.Lock()
-		defer mu.Unlock()
-		return append([]Finding(nil), got...)
+		for end := time.Now().Add(2 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+			mu.Lock()
+			f := append([]Finding(nil), got...)
+			mu.Unlock()
+			if len(f) > 0 || time.Now().After(end) {
+				return f
+			}
+		}
 	}
 }
 

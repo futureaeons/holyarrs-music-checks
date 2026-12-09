@@ -33,6 +33,7 @@ class El {
     this.hidden = "hidden" in attrs;
     this.value = attrs.value || "";
     this._cls = new Set((attrs.class || "").split(/\s+/).filter(Boolean));
+    this.style = {};
     const me = this;
     this.classList = {
       add: (c) => me._cls.add(c), remove: (c) => me._cls.delete(c), contains: (c) => me._cls.has(c),
@@ -44,7 +45,16 @@ class El {
     }
   }
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
-  setAttribute(k, v) { this.attrs[k] = String(v); }
+  setAttribute(k, v) {
+    v = String(v);
+    this.attrs[k] = v;
+    if (k.startsWith("data-")) this.dataset[k.slice(5).replace(/-([a-z])/g, (m, c) => c.toUpperCase())] = v;
+    if (k === "class") this._cls = new Set(v.split(/\s+/).filter(Boolean));
+    if (k === "hidden") this.hidden = true;
+    if (k === "disabled") this.disabled = true;
+  }
+  // elements: the child elements, no text
+  get elements() { return this.children.filter((c) => c instanceof El && c.tagName !== "#text"); }
   appendChild(el) {
     if (el.parentNode) el.parentNode.children = el.parentNode.children.filter((c) => c !== el);
     el.parentNode = this;
@@ -118,8 +128,8 @@ function parse(src) {
 // ---- one fresh page with a fake parent ----
 // hash: the frame's address hash at load (the page keeps its state there
 // across its own reloads); now: the clock at load.
-function load(hash = "", now = 1_000_000) {
-  const { root, scripts } = parse(html);
+function load(hash = "", now = 1_000_000, src = html) {
+  const { root, scripts } = parse(src);
   if (scripts.length !== 1) throw new Error("want 1 script, got " + scripts.length);
   const env = { now, timers: [], posted: [], images: [], listeners: { window: {}, document: {} }, root, reloads: [], scrolled: null };
   const location = { hash, reload() { env.reloads.push(location.hash); } };
@@ -135,7 +145,7 @@ function load(hash = "", now = 1_000_000) {
   const ctx = {
     window: { parent, addEventListener: on("window"), location, scrollY: 0, scrollTo: (x, y) => { env.scrolled = y; } },
     location,
-    document: { addEventListener: on("document"), querySelectorAll: (s) => root.querySelectorAll(s), querySelector: (s) => root.querySelector(s) },
+    document: { addEventListener: on("document"), querySelectorAll: (s) => root.querySelectorAll(s), querySelector: (s) => root.querySelector(s), createElement: (t) => new El(String(t).toLowerCase(), {}, null), createTextNode: (s) => { const e = new El("#text", {}, null); e.text = String(s); return e; } },
     Image: Img,
     setTimeout: (f, ms) => { env.timers.push({ f, at: env.now + ms }); return env.timers.length; },
     clearTimeout: (id) => { if (env.timers[id - 1]) env.timers[id - 1].f = null; },
@@ -182,6 +192,68 @@ function check(cond, msg) { if (!cond) failures.push(current + ": " + msg); }
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 const scenarios = {
+  async "cards: built from the page data, in order, with every fact the filters need"() {
+    const p = load();
+    const rows = p.root.querySelectorAll(".row");
+    check(rows.length === 4 && same(p.order(), [3, 1, 2, 4]), "cards " + p.order());
+    check(p.root.querySelector(".list").elements.every((r) => r.tagName === "article"), "list holds only cards");
+    const a = p.article(1);
+    check(a.className === "row fail" && a.dataset.result === "fail" && a.dataset.tags === "damaged" && a.dataset.step === "replace", "data " + a.className + " " + JSON.stringify(a.dataset));
+    check(a.dataset.when === String(Date.UTC(2026, 11, 1, 12) / 1000), "when " + a.dataset.when);
+    check(a.dataset.name === 'lab "lanterns" <i> – <script>alert(1)</script>', "name " + a.dataset.name);
+    check(a.dataset.score === "16" && a.dataset.files === "66" && a.dataset.damaged === "1" && a.dataset.pending === undefined, "figures " + JSON.stringify(a.dataset));
+    check(p.article(4).dataset.score === "-1" && p.article(4).dataset.files === "-1", "no score " + JSON.stringify(p.article(4).dataset));
+  },
+  async "cards: library text stays text"() {
+    const p = load();
+    const a = p.article(1);
+    const album = a.querySelector(".album"), by = a.querySelector(".by");
+    check(album.textContent === "<script>alert(1)</script>" && album.elements.length === 0, "album " + album.textContent);
+    check(by.textContent === 'Lab "Lanterns" <i>' && by.elements.length === 0, "artist " + by.textContent);
+    check(p.root.querySelectorAll("script").length === 1 && a.querySelectorAll("i").length === 2, "markup became elements (only the two meters are <i>)");
+    const dd = a.querySelectorAll("dd")[1];
+    check(dd.textContent === '1 of 3 files damaged, 01 - "x" <b>.flac: damaged frame after 4 s' && dd.elements.length === 0, "why " + dd.textContent);
+    check(a.querySelectorAll("b").length === 0, "a <b> in the why became an element");
+  },
+  async "cards: head, problem tags, score row, details and meta line"() {
+    const p = load();
+    const a = p.article(1);
+    const pill = a.querySelector(".pill");
+    check(pill.className === "pill fail" && pill.textContent === "Failed" && pill.querySelector(".dot"), "pill " + pill.className + " " + pill.textContent);
+    check(p.article(3).querySelector(".pill").className === "pill wait" && p.article(3).querySelector(".pill").textContent === "Unsure", "unsure pill");
+    const tags = a.querySelectorAll(".tag");
+    check(tags.length === 1 && tags[0].className === "tag t-damaged" && tags[0].textContent === "Damaged files", "tags " + tags.map((t) => t.className + ":" + t.textContent));
+    const dts = a.querySelectorAll("dt").map((d) => d.textContent);
+    check(same(dts, ["Score", "Files"]), "labels " + dts);
+    const sc = a.querySelectorAll(".sc");
+    check(sc.length === 2 && sc[0].className === "sc b-fail" && sc[0].querySelector(".sl").textContent === "Album" && sc[0].querySelector(".sv").textContent === "16", "album score " + (sc[0] && sc[0].textContent));
+    check(sc[0].querySelector("i").style.width === "16%", "meter " + JSON.stringify(sc[0].querySelector("i").style));
+    check(sc[1].className === "sc b-wait" && sc[1].querySelector(".sv").textContent === "66" && sc[1].querySelector(".sd").textContent === "1 of 3 damaged", "files score " + (sc[1] && sc[1].textContent));
+    check(p.article(3).querySelectorAll(".sc")[0].className === "sc b-ok" && p.article(3).querySelector(".sd").textContent === "none damaged", "whole " + p.article(3).querySelector(".scores").textContent);
+    check(p.article(2).querySelector(".sd").textContent === "4 of 9 damaged", "card 2 " + p.article(2).querySelector(".sd").textContent);
+    const na = p.article(4).querySelector(".scores");
+    check(na.className === "scores na" && na.textContent === "none: the files weren't found", "no score " + na.className + " " + na.textContent);
+    check(a.querySelector(".meta").textContent === "imported · checked 1 Dec 12:00", "meta " + a.querySelector(".meta").textContent);
+    check(p.article(2).querySelector(".meta").textContent === "library sweep · checked 1 Dec 12:00 · look-only folder", "meta 2 " + p.article(2).querySelector(".meta").textContent);
+  },
+  async "cards: buttons in the recommended order, data for the calls, advice"() {
+    const p = load();
+    const c = p.cell(1);
+    check(c.dataset.artist === "42" && c.dataset.why === 'files: 1 of 3 files damaged, 01 - "x" <b>.flac: damaged frame after 4 s' && c.dataset.pressing === undefined, "cell " + JSON.stringify(c.dataset));
+    const bs = c.querySelectorAll("button");
+    check(same(bs.map((b) => b.dataset.act), ["turndown", "rescan", "recheck"]), "order " + bs.map((b) => b.dataset.act));
+    check(same(bs.map((b) => b.className), ["btn primary", "btn", "btn plain"]), "looks " + bs.map((b) => b.className));
+    check(bs[0].dataset.confirm === "1" && bs[1].dataset.confirm === undefined && bs.every((b) => b.getAttribute("type") === "button"), "confirm/type");
+    check(/keeps your files/.test(c.querySelector(".advice").textContent), "advice " + c.querySelector(".advice").textContent);
+    check(c.querySelector(".st").getAttribute("role") === "status" && c.querySelector(".st").textContent === "", "status line");
+    const c3 = p.cell(3), pb = p.btn(3, "pressing");
+    check(c3.dataset.pressing === "19002" && c3.dataset.why === undefined && !c3.querySelector(".advice"), "cell 3 " + JSON.stringify(c3.dataset));
+    check(pb.className === "btn primary" && pb.getAttribute("title") === 'Use pressing: Small Hours (2025, XW, "Deluxe" <b>, 3 tracks)', "pressing " + pb.getAttribute("title"));
+    check(/look-only folder/.test(p.cell(2).querySelector(".advice").textContent) && p.cell(2).querySelectorAll("button").length === 2, "card 2");
+    const a4 = p.article(4);
+    check(a4.className === "row wait pending" && a4.dataset.pending === "1" && p.cell(4).querySelectorAll("button").length === 0, "pending " + a4.className);
+    check(p.cell(4).querySelector(".queued").textContent === "Re-check queued.", "queued " + p.cell(4).textContent);
+  },
   async "rescan and re-check: POST, then the held re-check, job id shown, row marked"() {
     const p = load();
     const b = p.btn(1, "rescan");
@@ -443,6 +515,20 @@ const scenarios = {
     p.click(p.btn(1, "rescan"));
     check(p.posted.length === 1 && p.posted[0].path === "/api/v1/titles/42/rescan", "rescan after sort");
   },
+  async "order: worst first by album score, most damaged first by files; no score last"() {
+    const p = load();
+    const sort = p.root.querySelector(".sort");
+    sort.value = "worst";
+    p.fire("change", sort);
+    check(same(p.order(), [1, 2, 3, 4]), "worst " + p.order());
+    sort.value = "damaged";
+    p.fire("change", sort);
+    check(same(p.order(), [2, 1, 3, 4]), "damaged " + p.order());
+    // with a filter on, the order holds for what is shown
+    p.click(p.chip("result", "fail"));
+    const shown = p.visible();
+    check(same(p.order().filter((id) => shown.indexOf(id) >= 0), [2, 1]), "fail, damaged order " + p.order() + " / " + shown);
+  },
   async "pending: a card waiting for its re-check offers no fix and sorts last"() {
     const p = load();
     check(p.cell(4).querySelectorAll("button").length === 0, "buttons on a pending card");
@@ -636,6 +722,29 @@ const scenarios = {
     check(/not allowed/.test(q.hst(71).textContent) && q.hst(71).classList.contains("err") && !c.disabled, "403 " + q.hst(71).textContent);
   },
 };
+
+// A second page (optional argument): scores read from an older Why (≈),
+// and the no-score wordings.
+const extra = process.argv[3] ? fs.readFileSync(process.argv[3], "utf8") : null;
+const extraScenarios = {
+  async "extra: an estimate is marked ≈, a recorded empty score says so"() {
+    const p = load("", 1_000_000, extra);
+    const sv = p.article(1).querySelectorAll(".sv");
+    check(sv.length === 2 && sv[0].textContent === "≈95" && sv[0].querySelector(".ap").textContent === "≈" && sv[1].textContent === "≈100", "estimate " + sv.map((s) => s.textContent));
+    check(p.article(1).dataset.score === "95", "figure " + p.article(1).dataset.score);
+    check(p.article(2).querySelector(".scores").textContent === "none: nothing could be checked", "empty " + p.article(2).querySelector(".scores").textContent);
+    check(p.article(3).querySelector(".scores").textContent === "none yet: Re-check for one", "old " + p.article(3).querySelector(".scores").textContent);
+  },
+  async "extra: score bands from 90 ok and from 60 wait; no files figure when no file was read"() {
+    const p = load("", 1_000_000, extra);
+    const sc = p.article(4).querySelectorAll(".sc");
+    check(sc.length === 2 && sc[0].className === "sc b-ok" && sc[0].querySelector(".sv").textContent === "90" && sc[1].className === "sc b-wait" && sc[1].querySelector(".sv").textContent === "60", "edges " + sc.map((x) => x.className + ":" + x.textContent));
+    const one = p.article(5).querySelectorAll(".sc");
+    check(one.length === 1 && one[0].querySelector(".sl").textContent === "Album" && one[0].querySelector(".sv").textContent === "50" && one[0].className === "sc b-fail", "album only " + one.map((x) => x.textContent));
+    check(p.article(5).dataset.files === "-1" && p.article(5).dataset.score === "50", "figures " + JSON.stringify(p.article(5).dataset));
+  },
+};
+if (extra) Object.assign(scenarios, extraScenarios);
 
 (async () => {
   for (const [name, fn] of Object.entries(scenarios)) {

@@ -26,6 +26,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/futureaeons/holyarrs-music-checks/musiccheck"
 )
 
 // File names in the data folder.
@@ -127,6 +129,12 @@ type AlbumRecord struct {
 	// tagged as (the page offers to choose it).
 	PressingID    int64  `json:"pressing_id,omitempty"`
 	PressingLabel string `json:"pressing_label,omitempty"`
+	// Score is how intact the files are (0.16.0+). Verdicts from before
+	// have none; the page estimates one from Why.
+	Score *musiccheck.Score `json:"score,omitempty"`
+	// Checker is the checker revision that gave this verdict (see
+	// audit.CheckerRev); 0 for verdicts from before 0.16.2.
+	Checker int `json:"checker,omitempty"`
 }
 
 // Sweep is the slow pass over the whole library.

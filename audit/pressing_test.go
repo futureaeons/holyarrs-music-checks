@@ -78,6 +78,12 @@ func TestShapeFailThatFitsAnotherPressingIsUnsure(t *testing.T) {
 	if n := r.f.Calls(album9001); n != 1 {
 		t.Fatalf("album read %d times", n)
 	}
+	// the pressing explains every length: the files are whole
+	if s := a.Score; s == nil || s.Length != 0 || s.Tracks != 3 {
+		t.Fatalf("score %+v", s)
+	} else if as, _ := s.AlbumScore(); as != 100 {
+		t.Fatalf("album score %d, want 100 (%+v)", as, *s)
+	}
 }
 
 // The fail stands, and is told, when no other pressing fits, when the
@@ -106,14 +112,15 @@ func TestShapeFailStandsWithoutAFittingPressing(t *testing.T) {
 		fsys  func(*testing.T) fstest.MapFS
 		calls int
 		why   string
+		files int // files score; the album's is 0 (8 s clips where minutes are expected)
 	}{
-		{"no other pressing fits", onlyChosen, smallHours, 1, "shape: 3 of 3 tracks have the wrong length"},
-		{"album gone", func(t *testing.T, r *rig) { r.f.Set(album9001, nil) }, smallHours, 1, "shape: 3 of 3"},
+		{"no other pressing fits", onlyChosen, smallHours, 1, "shape: 3 of 3 tracks have the wrong length", 100},
+		{"album gone", func(t *testing.T, r *rig) { r.f.Set(album9001, nil) }, smallHours, 1, "shape: 3 of 3", 100},
 		{"damaged file", nil, func(t *testing.T) fstest.MapFS {
 			m := smallHours(t)
 			m["Lab Lanterns/2025 - Small Hours/02 - Copper Wire.flac"] = goldenFile(t, "trunc50.flac")
 			return m
-		}, 0, "files: 1 of 3 files damaged"},
+		}, 0, "files: 1 of 3 files damaged", 66},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := engineRig(t, tc.fsys(t))
@@ -125,6 +132,13 @@ func TestShapeFailStandsWithoutAFittingPressing(t *testing.T) {
 			a := r.waitAlbum(9001, 10*time.Second)
 			if a.Result != "fail" || !a.Tell || strings.Contains(a.Why, "another pressing") || !strings.Contains(a.Why, tc.why) {
 				t.Fatalf("%+v", a)
+			}
+			if s := a.Score; s == nil {
+				t.Fatal("no score")
+			} else if as, _ := s.AlbumScore(); as != 0 {
+				t.Fatalf("album score %d, want 0 (%+v)", as, *s)
+			} else if fs, _ := s.FilesScore(); fs != tc.files {
+				t.Fatalf("files score %d, want %d (%+v)", fs, tc.files, *s)
 			}
 			if n := r.f.Calls(album9001); n != tc.calls {
 				t.Fatalf("album read %d times, want %d", n, tc.calls)

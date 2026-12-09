@@ -13,11 +13,17 @@ import (
 // decoder), the total sample count against STREAMINFO, and the audio MD5
 // against STREAMINFO's.
 func checkFLAC(f file, r *FileResult, sink PCMSink) {
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
+	size, err := f.Seek(0, io.SeekEnd)
+	if err == nil {
+		_, err = f.Seek(0, io.SeekStart)
+	}
+	if err != nil {
 		r.fail("seek: %v", err)
 		return
 	}
-	s, err := flac.New(bufio.NewReaderSize(f, 256<<10))
+	cr := &countReader{r: f}
+	br := bufio.NewReaderSize(cr, 256<<10)
+	s, err := flac.New(br)
 	if err != nil {
 		r.fail("flac header: %v", err)
 		return
@@ -35,9 +41,19 @@ func checkFLAC(f file, r *FileResult, sink PCMSink) {
 	var n uint64
 	var pcm []int16
 	clean := true
+	end := cr.n - int64(br.Buffered()) // where the last whole frame ended
 	for {
 		fr, err := s.ParseNext()
 		if err == io.EOF {
+			break
+		}
+		if left := size - end; err != nil && info.NSamples != 0 && n == info.NSamples && left <= leftoverMax(info.FrameSizeMax) {
+			// Every sample STREAMINFO promises is decoded and what follows
+			// is under a frame or two: leftover data (seen: a stale copy of
+			// earlier frames after an in-place tag rewrite), not audio. The
+			// MD5 below still has to match for the file to pass. More than
+			// that (a whole other file appended, say) stays damage.
+			r.note("%d bytes of leftover data after the last frame (all %.1fs of audio decoded)", left, float64(n)/float64(rate))
 			break
 		}
 		if err != nil {
@@ -61,6 +77,7 @@ func checkFLAC(f file, r *FileResult, sink PCMSink) {
 			_ = sink.Feed(pcm)
 		}
 		n += uint64(bs)
+		end = cr.n - int64(br.Buffered())
 	}
 	r.Seconds = float64(n) / float64(rate)
 	if info.NSamples != 0 && n != info.NSamples {
@@ -76,4 +93,22 @@ func checkFLAC(f file, r *FileResult, sink PCMSink) {
 		clean = false
 	}
 	r.Decoded = clean
+}
+
+// leftoverMax is how much data after a FLAC file's last frame is taken as
+// leftovers rather than damage: two of its largest frames, at least 16 KiB.
+func leftoverMax(frameMax uint32) int64 {
+	return max(2*int64(frameMax), 16<<10)
+}
+
+// countReader counts the bytes read through it.
+type countReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countReader) Read(p []byte) (int, error) {
+	k, err := c.r.Read(p)
+	c.n += int64(k)
+	return k, err
 }

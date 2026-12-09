@@ -397,6 +397,8 @@ func (a *Auditor) checkJob(ctx context.Context, j state.Job) error {
 	if p := v.OtherPressing; p != nil && p.ID > 0 {
 		rec.PressingID, rec.PressingLabel = p.ID, p.Label
 	}
+	rec.Score = v.Score
+	rec.Checker = CheckerRev
 	if err := a.st.Finish(rec); err != nil {
 		return err
 	}
@@ -604,6 +606,10 @@ func (a *Auditor) engineCheck(ctx context.Context, t Target) (musiccheck.Verdict
 	if fit != nil {
 		v.OtherPressing = fit
 		v.Result = musiccheck.Unsure
+		if !leftOver && v.Score != nil {
+			// the pressing explains the lengths: they cost nothing
+			v.Score.Explain()
+		}
 	}
 	return v, nil
 }
@@ -733,6 +739,60 @@ func PressingTracks(p holyarrs.Pressing) []musiccheck.Track {
 		out = append(out, musiccheck.Track{Disc: max(t.Disc, 1), Number: t.Number, Name: t.Name, LengthMS: int64(t.LengthMS), RecordingID: t.RecordingID})
 	}
 	return out
+}
+
+// CheckerRev is the checker revision. Raise it with a rule in outdated when a
+// checker change clears a class of fail, so albums failed for that reason
+// are checked again once (their files are unchanged, so nothing else
+// would re-check them).
+const CheckerRev = 2
+
+// outdated says a verdict came from an older checker and failed for a
+// reason a later one no longer counts as damage:
+//   - 1 (0.16.2): FLAC leftovers after the last frame ("invalid sync-code"
+//     once every sample was decoded) and MP3 stacked ID3v2 tags ("non-audio
+//     data before the first frame").
+//   - 2 (0.16.3): MP3 zero padding or a MusicMatch tag after the last frame
+//     (counted as "non-audio data between frames").
+func outdated(rec state.AlbumRecord) bool {
+	if rec.Checker >= CheckerRev || rec.Result != string(musiccheck.Fail) {
+		return false
+	}
+	if rec.Checker < 1 && (strings.Contains(rec.Why, "frame.Frame.parseHeader: invalid sync-code") ||
+		strings.Contains(rec.Why, "bytes of non-audio data before the first frame")) {
+		return true
+	}
+	return rec.Checker < 2 && strings.Contains(rec.Why, "bytes of non-audio data between frames")
+}
+
+// RecheckOutdated queues a re-check for every album whose stored fail an
+// older checker gave for a reason this one clears (see outdated). Forced
+// re-checks go ahead of the sweep and are never messaged. It returns how
+// many were queued.
+func (a *Auditor) RecheckOutdated() (int, error) {
+	d := a.st.Snapshot()
+	ids := make([]int64, 0)
+	for id, rec := range d.Albums {
+		if outdated(rec) {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	n := 0
+	for _, id := range ids {
+		ok, err := a.st.Recheck(id, a.cfg.Now())
+		if err != nil {
+			return n, err
+		}
+		if ok {
+			n++
+		}
+	}
+	if n > 0 {
+		a.log.Info("re-checking albums an older checker failed", "albums", n, "checker", CheckerRev)
+		a.Wake()
+	}
+	return n, nil
 }
 
 // notFound says a verdict was "couldn't find the files": the sweep checks

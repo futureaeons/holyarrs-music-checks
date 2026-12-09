@@ -22,8 +22,10 @@ package report
 // album still has a slot waiting for a decision, chooses the pressing, then
 // the same import). Held rows aren't findings: the page doesn't watch them.
 //
-// The filters (result, problem, next step, name, order) only show and hide
-// the cards the plugin wrote. The frame's origin is opaque, so it has no
+// The cards (0.17.0) are built here from the data the plugin passes in (D,
+// see pageModel in page.go), with createElement and textContent only: no
+// library string ever goes through an HTML parser. Then the filters
+// (result, problem, next step, name, order) show, hide and reorder them. The frame's origin is opaque, so it has no
 // storage: while a re-check is pending (or a fix was pressed here) the page
 // reloads itself every 30 s and carries its filters, order, scroll, the
 // time it was first opened (its address dies 10 minutes after that) and
@@ -33,9 +35,10 @@ package report
 //
 // The frame can't show alert/confirm (no allow-modals), so a button that
 // changes HolyArrs' choices asks for a second press instead. It must hold no
-// "</": it is written inside <script>. Tested under node by
-// testdata/page_bridge.js against the real page.
-const pageScript = `(function () {
+// "</": it is written inside <script>. It is a function expression, called
+// with the data where the page writes it (writeScript). Tested under node
+// by testdata/page_bridge.js against the real page.
+const pageScript = `(function (D) {
 "use strict";
 var seq = 0, waiting = {}, inflight = 0, pressed = {};
 var STALE = 9 * 60 * 1000, ARMED = 15000, NOANSWER = 30000, REFRESH = 30000;
@@ -243,6 +246,84 @@ function arm(b, st, label, hint) {
   }, ARMED);
 }
 
+// ---- the cards, from the data (pageModel in page.go) ----
+function S(i) { return typeof i === "number" && D && Array.isArray(D.s) && typeof D.s[i] === "string" ? D.s[i] : ""; }
+function el(tag, cls, text) {
+  var e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text) e.textContent = text;
+  return e;
+}
+function add(parent) {
+  for (var i = 1; i < arguments.length; i++) {
+    var c = arguments[i];
+    if (c) parent.appendChild(typeof c === "string" ? document.createTextNode(c) : c);
+  }
+  return parent;
+}
+// band is a figure's tone: ok from 90, wait from 60, fail below.
+function band(n) { return n >= 90 ? "ok" : n >= 60 ? "wait" : "fail"; }
+// figure: one of the score row's two figures, with its bar.
+function figure(label, n, exact, note) {
+  var bar = el("i");
+  bar.style.width = n + "%";
+  return add(el("span", "sc b-" + band(n)), el("span", "sl", label), add(el("span", "meter"), bar),
+    add(el("span", "sv"), exact ? null : el("span", "ap", "\u2248"), String(n)), note ? el("span", "sd", note) : null);
+}
+function scoreRow(sc) {
+  var dd;
+  if (Array.isArray(sc) && sc.length === 5) {
+    dd = add(el("dd", "scores"), figure("Album", sc[0], sc[4] === 1));
+    if (sc[1] >= 0) dd.appendChild(figure("Files", sc[1], sc[4] === 1, sc[2] > 0 ? sc[2] + " of " + sc[3] + " damaged" : "none damaged"));
+  } else {
+    dd = el("dd", "scores na", S(sc));
+  }
+  return add(el("div"), el("dt", "", "Score"), dd);
+}
+function data(e, o) { for (var k in o) e.setAttribute("data-" + k, String(o[k])); return e; }
+function card(c) {
+  var res = S(c[2]), name = String(c[3]), artist = S(c[4]), tone = res === "fail" ? "fail" : "wait";
+  var sc = c[11], scored = Array.isArray(sc) && sc.length === 5, pend = S(c[15]);
+  var a = data(el("article", "row " + tone + (pend ? " pending" : "")), {album: c[0], result: res, tags: S(c[5]), step: S(c[6]), when: c[7],
+    name: (artist + " \u2013 " + name).toLowerCase(), score: scored ? sc[0] : -1, files: scored ? sc[1] : -1, damaged: scored ? sc[2] : 0});
+  if (pend) a.setAttribute("data-pending", "1");
+  var words = D && D.w || {}, labels = D && D.t || {};
+  var head = add(el("div", "head"), add(el("span", "pill " + tone), el("span", "dot"), String(words[res] || res)),
+    add(el("h3"), el("span", "album", name), " ", el("span", "by", artist)));
+  var tags = el("ul", "tags");
+  S(c[5]).split(" ").filter(Boolean).forEach(function (t) { tags.appendChild(el("li", "tag t-" + t, String(labels[t] || t))); });
+  var why = add(el("dl", "why"), scoreRow(sc));
+  var parts = Array.isArray(c[12]) ? c[12] : [];
+  for (var i = 0; i + 1 < parts.length; i += 2) why.appendChild(add(el("div"), el("dt", "", S(parts[i])), el("dd", "", String(parts[i + 1]))));
+  var meta = [S(c[8]), "checked " + String(c[9]), S(c[10])].filter(Boolean).join(" \u00b7 ");
+  var body = add(el("div", "body"), head, tags, why, el("p", "meta", meta));
+  var act = data(el("div", "act"), {album: c[0], artist: c[1]});
+  if (c[16] > 0) act.setAttribute("data-pressing", String(c[16]));
+  if (c[17]) act.setAttribute("data-why", String(c[17]));
+  var list = D && Array.isArray(D.a) && Array.isArray(D.a[c[13]]) ? D.a[c[13]] : [];
+  if (list.length) {
+    var btns = el("div", "btns");
+    list.forEach(function (x) {
+      var b = data(el("button", String(x[1]), String(x[2])), {act: x[0]});
+      b.setAttribute("type", "button");
+      if (x[4] === 1) b.setAttribute("data-confirm", "1");
+      if (x[3]) b.setAttribute("title", String(x[3]));
+      btns.appendChild(b);
+    });
+    act.appendChild(btns);
+  }
+  if (S(c[14])) act.appendChild(el("p", "advice", S(c[14])));
+  if (pend) act.appendChild(el("p", "queued", pend));
+  var st = el("span", "st");
+  st.setAttribute("role", "status");
+  act.appendChild(st);
+  return add(a, body, act);
+}
+(function () {
+  var l = document.querySelector(".list");
+  if (l && D && Array.isArray(D.c)) D.c.forEach(function (c) { if (Array.isArray(c)) l.appendChild(card(c)); });
+})();
+
 // ---- filters: result, problem tags, next step, name search, order ----
 var rows = Array.prototype.slice.call(document.querySelectorAll(".row"));
 var list = document.querySelector(".list"), q = document.querySelector(".q"), sorter = document.querySelector(".sort");
@@ -287,10 +368,16 @@ function apply() {
 }
 var orders = {
   suggested: function (a, b) { return rank(a) - rank(b) || newest(a, b); },
+  // lowest album score first (no score last), then fewest intact files, fails before unsure
+  worst: function (a, b) { return fig(a, "score") - fig(b, "score") || fig(a, "files") - fig(b, "files") || sev(a) - sev(b) || newest(a, b); },
+  damaged: function (a, b) { return fig(a, "files") - fig(b, "files") || Number(b.dataset.damaged || 0) - Number(a.dataset.damaged || 0) || fig(a, "score") - fig(b, "score") || newest(a, b); },
   newest: function (a, b) { return newest(a, b); },
   artist: function (a, b) { return String(a.dataset.name).localeCompare(String(b.dataset.name)) || newest(a, b); }
 };
 function rank(r) { return (r.dataset.pending === "1" ? 3 : 0) + (r.dataset.step === "pressing" ? 0 : r.dataset.result === "unsure" ? 1 : 2); }
+// fig is a card's score (0-100); none (-1 or missing) sorts after every score.
+function fig(r, k) { var v = r.dataset[k]; return v === undefined || v === "" || Number(v) < 0 ? 101 : Number(v); }
+function sev(r) { return r.dataset.result === "fail" ? 0 : 1; }
 function newest(a, b) { return Number(b.dataset.when) - Number(a.dataset.when) || Number(a.dataset.album) - Number(b.dataset.album); }
 function sortBy(how) {
   if (!list || !orders[how]) return;
@@ -427,4 +514,4 @@ if (saved.w && saved.w.length) {
   if (parts.length) say("Since you pressed: " + parts.join(", ") + ".");
 }
 setTimeout(tick, REFRESH);
-})();`
+})`

@@ -113,3 +113,82 @@ func TestMP3CutLastFrameBeforeTag(t *testing.T) {
 		t.Errorf("bare truncation: %s decoded=%v (%s), want fail", r.Integrity, r.Decoded, joined(r))
 	}
 }
+
+// id3v2 is a minimal ID3v2.4 tag holding one TIT2 frame plus pad zero
+// bytes of padding.
+func id3v2(title string, pad int) []byte {
+	frame := append([]byte("TIT2"), 0, 0, 0, byte(len(title)+1), 0, 0, 3)
+	frame = append(frame, title...)
+	body := append(frame, make([]byte, pad)...)
+	n := len(body)
+	h := []byte{'I', 'D', '3', 4, 0, 0, byte(n >> 21 & 0x7f), byte(n >> 14 & 0x7f), byte(n >> 7 & 0x7f), byte(n & 0x7f)}
+	return append(h, body...)
+}
+
+// A tagger that writes a new ID3v2 tag in front of the old one leaves two
+// tags before the audio (seen on whole albums in a Lidarr library; ffmpeg
+// is clean). The second tag is a tag, not non-audio data.
+func TestMP3StackedID3v2(t *testing.T) {
+	clean := goldenMP3(t)
+	start, _, _ := mp3Bounds(bytes.NewReader(clean), int64(len(clean)))
+	audio := clean[start:]
+	for name, data := range map[string][]byte{
+		"two tags":            append(append(id3v2("new", 0), id3v2("old", 0)...), audio...),
+		"two tags, padding":   append(append(id3v2("new", 0), id3v2("old", 1125)...), audio...),
+		"three tags, padding": append(append(append(id3v2("a", 64), id3v2("b", 0)...), id3v2("c", 300)...), audio...),
+	} {
+		r := check1(t, data)
+		if r.Integrity != Pass {
+			t.Errorf("%s: %s, want pass (%s)", name, r.Integrity, joined(r))
+		}
+		if !strings.Contains(joined(r), "ID3v2 tags before the audio") {
+			t.Errorf("%s: stacked tags not noted (%s)", name, joined(r))
+		}
+	}
+	// only a real ID3v2 header counts: a bad size byte (high bit set) or
+	// a size past the end of the file is still junk
+	bad := id3v2("old", 600)
+	bad[7] |= 0x80
+	if r := check1(t, append(append(id3v2("new", 0), bad...), audio...)); r.Integrity != Fail {
+		t.Errorf("bad second header: %s, want fail (%s)", r.Integrity, joined(r))
+	}
+	huge := id3v2("old", 600)
+	huge[6] = 0x7f
+	if r := check1(t, append(append(id3v2("new", 0), huge...), audio...)); r.Integrity != Fail {
+		t.Errorf("second tag past the end: %s, want fail (%s)", r.Integrity, joined(r))
+	}
+}
+
+// Data after the last frame and before ID3v1, seen on whole albums: zero
+// padding (712 to 2008 bytes, every track of two Dubliners albums; 1 byte
+// on Volcano the Bear) and MusicMatch Jukebox tags (Current 93). Both are
+// notes. Unknown data there still fails, and junk with a frame after it is
+// still "between frames".
+func TestMP3DataAfterLastFrame(t *testing.T) {
+	clean := goldenMP3(t)
+	start, end, _ := mp3Bounds(bytes.NewReader(clean), int64(len(clean)))
+	audio := clean[start:end]
+	v1 := append([]byte("TAG"), make([]byte, 125)...)
+	mm := append([]byte("    \x00\x00\x00\x0018273645\x00\x001.010000\x00\x003.100000"), bytes.Repeat([]byte("-"), 300)...)
+	mm = append(mm, "Brava Software Inc.             3.10            "...)
+	junk := bytes.Repeat([]byte{0x5a, 0x13}, 300)
+	cat := func(parts ...[]byte) []byte { return bytes.Join(parts, nil) }
+	for _, c := range []struct {
+		name string
+		data []byte
+		want Status
+		text string
+	}{
+		{"zero padding before ID3v1", cat(audio, make([]byte, 712), v1), Pass, "zero padding after the last frame (712 bytes)"},
+		{"one zero byte", cat(audio, []byte{0}, v1), Pass, "zero padding after the last frame (1 bytes)"},
+		{"zero padding at the end", cat(audio, make([]byte, 2008)), Pass, "zero padding after the last frame"},
+		{"MusicMatch tag", cat(audio, mm, v1), Pass, "MusicMatch tag after the last frame"},
+		{"unknown data", cat(audio, junk, v1), Fail, "non-audio data after the last frame"},
+		{"junk between frames", cat(audio[:len(audio)/2], junk, audio[len(audio)/2:], v1), Fail, "between frames"},
+	} {
+		r := check1(t, c.data)
+		if r.Integrity != c.want || !strings.Contains(joined(r), c.text) {
+			t.Errorf("%s: %s (%s), want %s with %q", c.name, r.Integrity, joined(r), c.want, c.text)
+		}
+	}
+}
