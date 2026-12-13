@@ -52,7 +52,7 @@ const pressingLabelMax = 120
 //     after the files were replaced elsewhere, then the plugin checks it
 //     once the files are linked), and Re-check alone.
 func Recommend(a state.Album) []Action {
-	if a.Result != "fail" && a.Result != "unsure" {
+	if a.Result != "fail" && a.Result != "unsure" && !tagNoteOnly(a) {
 		return nil
 	}
 	var out []Action

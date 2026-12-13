@@ -60,6 +60,65 @@ func batchSubject(ob []state.Album) string {
 // since the last one: counts first, then the fails, as many as fit. A day
 // of sweep only keeps the "Library sweep" subject.
 func SummaryMessage(rows []state.Album, sw state.Sweep, since time.Time) (subject, text string) {
+	return SummaryMessageTags(rows, sw, since, TagCounts{})
+}
+
+// TagCounts is the library's recording-tag totals: albums whose tags were
+// read (Read), those with any issue (Albums), and tracks per outcome.
+type TagCounts struct {
+	Read, Albums                                int
+	Different, Merged, Old, Missing, Unreadable int
+}
+
+// TagTotals counts the recording tags of every album (give-ups left out).
+func TagTotals(d state.Data) TagCounts {
+	var c TagCounts
+	for _, a := range d.Albums {
+		if a.GaveUp || a.Tags == nil {
+			continue
+		}
+		c.Read++
+		t := a.Tags
+		if t.Issues() > 0 {
+			c.Albums++
+		}
+		c.Different += t.Different
+		c.Merged += t.Merged
+		c.Old += t.Old
+		c.Missing += t.Missing
+		c.Unreadable += t.Unreadable
+	}
+	return c
+}
+
+// line is the summary's recording-tag line, "" with no issues.
+func (c TagCounts) line() string {
+	if c.Albums == 0 {
+		return ""
+	}
+	var parts []string
+	add := func(n int, rest string) {
+		if n == 0 {
+			return
+		}
+		p := num(n)
+		if len(parts) == 0 {
+			p += " " + plural(n, "track", "tracks")
+		}
+		parts = append(parts, p+" "+rest)
+	}
+	add(c.Different, "tagged as another recording")
+	add(c.Merged, "with a merged recording ID")
+	add(c.Old, "HolyArrs holds as merged")
+	add(c.Missing, "with no recording ID")
+	add(c.Unreadable, "unreadable")
+	return fmt.Sprintf("Recording tags: %s of %s read %s tag issues (%s).",
+		num(c.Albums), albums(c.Read), plural(c.Albums, "has", "have"), strings.Join(parts, ", "))
+}
+
+// SummaryMessageTags is SummaryMessage with the library's recording-tag
+// line after the counts.
+func SummaryMessageTags(rows []state.Album, sw state.Sweep, since time.Time, tags TagCounts) (subject, text string) {
 	n := map[string]int{}
 	var fails []state.Album
 	adopted := 0
@@ -90,6 +149,9 @@ func SummaryMessage(rows []state.Album, sw state.Sweep, since time.Time) (subjec
 		head += fmt.Sprintf(". Pass %d: artist %d of %d", sw.Pass, min(sw.ArtistPos+1, len(sw.Artists)), len(sw.Artists))
 	}
 	head += "."
+	if l := tags.line(); l != "" {
+		head += "\n" + l
+	}
 	lines := []string{head}
 	for _, a := range fails {
 		lines = append(lines, "• "+albumName(a)+": "+plain(why(a)))

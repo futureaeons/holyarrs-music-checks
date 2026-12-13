@@ -106,6 +106,14 @@ type Config struct {
 	Engine *sched.Lock
 
 	OnVerdict func(Finding) // optional; called on the worker goroutine
+	// TagPass reads the recording tags of every album checked before they
+	// were read (0.18.0), once, in the sweep hours, between sweep checks,
+	// TagStep apart (default DefaultTagStep). Needs Options.RecordingTags
+	// and the sweep on.
+	TagPass bool
+	TagStep time.Duration
+	// OnTags is called after the tag pass stored an album's tags.
+	OnTags func(albumID int64)
 	// Record, when set, is given every non-blank stdin line exactly as it
 	// arrived, before it is parsed (package 0 recordings). It must not
 	// block for long: it runs on the intake goroutine.
@@ -127,6 +135,7 @@ type Auditor struct {
 	nextSweep time.Time        // pace: no sweep step before this
 	albums    albumCache       // the last artist's album list
 	writable  map[int64]writableAt
+	tags      tagPass // the recording-tag pass (tags.go)
 }
 
 // writableAt is whether an artist's folder could be written, as read at.
@@ -226,6 +235,17 @@ func (a *Auditor) Run(ctx context.Context) error {
 		}
 		if worked {
 			continue
+		}
+		// the recording-tag pass fills the gaps between sweep checks
+		worked, tagUntil, err := a.tagStep(ctx, now)
+		if err != nil {
+			return err
+		}
+		if worked {
+			continue
+		}
+		if !tagUntil.IsZero() && (until.IsZero() || tagUntil.Before(until)) {
+			until = tagUntil
 		}
 		a.sleep(ctx, now, until)
 	}
@@ -377,7 +397,8 @@ func (a *Auditor) checkJob(ctx context.Context, j state.Job) error {
 		return err
 	}
 	why := Why(v)
-	if note := leftOut(j.LeftOut, al.Tracks); note != "" {
+	note := leftOut(j.LeftOut, al.Tracks)
+	if note != "" {
 		// The files there may be fine, but the import left audio behind
 		// while tracks are still empty: not a pass. Unsure is never messaged.
 		if v.Result == musiccheck.Pass {
@@ -399,6 +420,16 @@ func (a *Auditor) checkJob(ctx context.Context, j state.Job) error {
 	}
 	rec.Score = v.Score
 	rec.Checker = CheckerRev
+	if v.Tags != nil {
+		sum := v.Tags.Summary
+		sum.At = rec.CheckedAt
+		rec.Tags = &sum
+		rec.TagsMade = tagsMade(v, note)
+	} else if a.tagsOn() {
+		// no file to read (none found): read, nothing to compare, so the
+		// tag pass doesn't come back for it
+		rec.Tags = &musiccheck.TagSummary{At: rec.CheckedAt}
+	}
 	if err := a.st.Finish(rec); err != nil {
 		return err
 	}
@@ -538,26 +569,9 @@ func (a *Auditor) pace(t time.Time) {
 // verdict. A fail on shape alone is checked against the album's other
 // pressings.
 func (a *Auditor) engineCheck(ctx context.Context, t Target) (musiccheck.Verdict, error) {
-	tracks := EngineTracks(t.Tracks)
-	var best musiccheck.LocateResult
-	var bestFS fs.FS
-	bestN := -1
-	var readErr string
-	if lt, loc, fsys, ok := a.locateLinked(t.Tracks); ok {
-		tracks, best, bestFS, bestN = lt, loc, fsys, found(loc)
-	} else {
-		for _, r := range a.cfg.Roots {
-			loc := musiccheck.Locate(r.FS, t.Artist, t.Album.Name, t.Album.Year(), tracks)
-			if loc.ReadErr != "" && readErr == "" {
-				readErr = r.Name + ": " + loc.ReadErr
-			}
-			if n := found(loc); n > bestN {
-				best, bestFS, bestN = loc, r.FS, n
-			}
-		}
-	}
-	if bestN <= 0 && readErr != "" {
-		return musiccheck.Verdict{}, fmt.Errorf("%w (%s)", ErrUnreadable, readErr)
+	tracks, best, bestFS, err := a.locateAlbum(t)
+	if err != nil {
+		return musiccheck.Verdict{}, err
 	}
 	if bestFS == nil {
 		return musiccheck.Verdict{Result: musiccheck.Unsure}, nil
@@ -567,6 +581,45 @@ func (a *Auditor) engineCheck(ctx context.Context, t Target) (musiccheck.Verdict
 	if a.c == nil || ctx.Err() != nil {
 		return v, nil
 	}
+	press, err := a.fromPressings(ctx, t.Album.ID, v.Tags)
+	if err != nil {
+		return musiccheck.Verdict{}, err
+	}
+	v, err = a.pressingCheck(ctx, t, tracks, best, bestFS, v)
+	if err != nil || v.OtherPressing != nil || press == nil {
+		return v, err
+	}
+	// Every file is tagged as one other pressing: offer it where its
+	// lengths don't argue (no damage; lengths fine or fitting it)
+	if wholePressingFits(bestFS, best, v, *press) {
+		v.OtherPressing = taggedFit(*press, v.Tags.Summary.Checked, best.AlbumFiles)
+		v.Result = musiccheck.Unsure
+	}
+	return v, nil
+}
+
+// wholePressingFits says nothing but the pressing is wrong with files the
+// tags say are pressing p: no file is damaged, and the lengths pass or the
+// failing ones fit p at their positions. Moved boundaries (unsure lengths)
+// are left to the owner.
+func wholePressingFits(fsys fs.FS, loc musiccheck.LocateResult, v musiccheck.Verdict, p holyarrs.Pressing) bool {
+	for _, f := range v.Files {
+		if f.Integrity == musiccheck.Fail {
+			return false
+		}
+	}
+	switch {
+	case v.Shape == nil || v.Shape.Status == musiccheck.Pass:
+		return true
+	case v.Shape.Status == musiccheck.Fail:
+		return musiccheck.FitsEach(musiccheck.FailedFitFiles(fsys, loc, v), PressingTracks(p))
+	}
+	return false
+}
+
+// pressingCheck checks a fail on shape alone, or a pass that leaves files
+// over, against the album's other pressings.
+func (a *Auditor) pressingCheck(ctx context.Context, t Target, tracks []musiccheck.Track, best musiccheck.LocateResult, bestFS fs.FS, v musiccheck.Verdict) (musiccheck.Verdict, error) {
 	// A pass where the folder holds more files tagged as one release than
 	// HolyArrs linked: HolyArrs kept a pressing other than the one the files
 	// say they are, and wants tracks the folder already has.
@@ -612,6 +665,34 @@ func (a *Auditor) engineCheck(ctx context.Context, t Target) (musiccheck.Verdict
 		}
 	}
 	return v, nil
+}
+
+// locateAlbum finds the album's files: on the files HolyArrs linked where
+// it says (plugin_file, 1.3.18+), else by name and tags in the root where
+// most tracks were found. fsys is nil when no root was searched; found
+// nowhere while a root could not be listed is ErrUnreadable.
+func (a *Auditor) locateAlbum(t Target) ([]musiccheck.Track, musiccheck.LocateResult, fs.FS, error) {
+	tracks := EngineTracks(t.Tracks)
+	if lt, loc, fsys, ok := a.locateLinked(t.Tracks); ok {
+		return lt, loc, fsys, nil
+	}
+	var best musiccheck.LocateResult
+	var bestFS fs.FS
+	bestN := -1
+	var readErr string
+	for _, r := range a.cfg.Roots {
+		loc := musiccheck.Locate(r.FS, t.Artist, t.Album.Name, t.Album.Year(), tracks)
+		if loc.ReadErr != "" && readErr == "" {
+			readErr = r.Name + ": " + loc.ReadErr
+		}
+		if n := found(loc); n > bestN {
+			best, bestFS, bestN = loc, r.FS, n
+		}
+	}
+	if bestN <= 0 && readErr != "" {
+		return nil, musiccheck.LocateResult{}, nil, fmt.Errorf("%w (%s)", ErrUnreadable, readErr)
+	}
+	return tracks, best, bestFS, nil
 }
 
 // locateLinked places the album's tracks on the files HolyArrs linked,
@@ -961,6 +1042,9 @@ func Why(v musiccheck.Verdict) string {
 		case id.Status == musiccheck.Unknown && len(id.Notes) > 0:
 			parts = append(parts, strings.Join(id.Notes, ", "))
 		}
+	}
+	if tg := v.Tags; tg != nil && tg.Status == musiccheck.Unsure {
+		parts = append(parts, tagPrefix+tg.Summary.Text())
 	}
 	if sb := v.Siblings; sb != nil && sb.Finding != "" {
 		s := "edition: " + sb.Finding

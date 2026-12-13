@@ -765,42 +765,82 @@ func dedupe(l []string) []string {
 	return o
 }
 
-// recordingID pulls the MusicBrainz recording id from raw tags: Vorbis
-// MUSICBRAINZ_TRACKID, ID3 UFID (musicbrainz.org) or TXXX, MP4
-// "MusicBrainz Track Id".
+// recordingID pulls the MusicBrainz recording id from raw tags, in a fixed
+// order of preference (never the tag reader's map order): ID3 UFID owned
+// by musicbrainz.org, then Vorbis MUSICBRAINZ_TRACKID / MP4 "MusicBrainz
+// Track Id", then an ID3 TXXX "MusicBrainz Track Id". Only a UFID whose
+// owner IS musicbrainz.org counts: some taggers add a second UFID owned
+// by "MusicBrainz Release Track Id" holding the release track id.
 func recordingID(raw map[string]interface{}) string {
-	for k, v := range raw {
+	keys := sortedKeys(raw)
+	for _, k := range keys {
+		if x, ok := raw[k].(*tag.UFID); ok && mbOwner(x.Provider) {
+			if s := tagText(string(x.Identifier)); s != "" {
+				return s
+			}
+		}
+	}
+	for _, k := range keys {
 		lk := strings.ToLower(k)
-		switch x := v.(type) {
-		case *tag.UFID:
-			if strings.Contains(strings.ToLower(x.Provider), "musicbrainz") {
-				return strings.TrimSpace(string(x.Identifier))
+		if x, ok := raw[k].(string); ok && (lk == "musicbrainz_trackid" || strings.HasSuffix(lk, "musicbrainz track id")) {
+			if s := tagText(x); s != "" {
+				return s
 			}
-		case *tag.Comm:
-			if strings.EqualFold(strings.TrimSpace(x.Description), "MusicBrainz Track Id") {
-				return strings.TrimSpace(x.Text)
-			}
-		case string:
-			if lk == "musicbrainz_trackid" || strings.HasSuffix(lk, "musicbrainz track id") {
-				return strings.TrimSpace(x)
+		}
+	}
+	for _, k := range keys {
+		if x, ok := raw[k].(*tag.Comm); ok && strings.EqualFold(strings.TrimSpace(x.Description), "MusicBrainz Track Id") {
+			if s := tagText(x.Text); s != "" {
+				return s
 			}
 		}
 	}
 	return ""
 }
 
-// releaseID pulls the MusicBrainz release id: Vorbis MUSICBRAINZ_ALBUMID,
-// ID3 TXXX / MP4 "MusicBrainz Album Id".
+// mbOwner says a UFID's owner is MusicBrainz itself (Picard writes
+// "http://musicbrainz.org").
+func mbOwner(p string) bool {
+	p = strings.TrimRight(strings.ToLower(strings.TrimSpace(p)), "/")
+	p = strings.TrimPrefix(strings.TrimPrefix(p, "https://"), "http://")
+	return p == "musicbrainz.org" || p == "www.musicbrainz.org"
+}
+
+// sortedKeys gives a raw tag map's keys in a fixed order.
+func sortedKeys(raw map[string]interface{}) []string {
+	keys := make([]string, 0, len(raw))
+	for k := range raw {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// tagText trims a tag value. The tag reader hands an MP4 freeform atom's
+// value over with the data atom's 4-byte locale (NULs) still in front, so
+// NULs go as well as spaces: before 0.18.0 no M4A recording or release id
+// ever matched.
+func tagText(s string) string {
+	return strings.TrimFunc(s, func(r rune) bool { return r == 0 || unicode.IsSpace(r) })
+}
+
+// releaseID pulls the MusicBrainz release id: Vorbis MUSICBRAINZ_ALBUMID /
+// MP4 "MusicBrainz Album Id", then ID3 TXXX "MusicBrainz Album Id", in a
+// fixed order (see recordingID).
 func releaseID(raw map[string]interface{}) string {
-	for k, v := range raw {
-		switch x := v.(type) {
-		case *tag.Comm:
-			if strings.EqualFold(strings.TrimSpace(x.Description), "MusicBrainz Album Id") {
-				return strings.TrimSpace(x.Text)
+	keys := sortedKeys(raw)
+	for _, k := range keys {
+		lk := strings.ToLower(k)
+		if x, ok := raw[k].(string); ok && (lk == "musicbrainz_albumid" || strings.HasSuffix(lk, "musicbrainz album id")) {
+			if s := tagText(x); s != "" {
+				return s
 			}
-		case string:
-			if lk := strings.ToLower(k); lk == "musicbrainz_albumid" || strings.HasSuffix(lk, "musicbrainz album id") {
-				return strings.TrimSpace(x)
+		}
+	}
+	for _, k := range keys {
+		if x, ok := raw[k].(*tag.Comm); ok && strings.EqualFold(strings.TrimSpace(x.Description), "MusicBrainz Album Id") {
+			if s := tagText(x.Text); s != "" {
+				return s
 			}
 		}
 	}

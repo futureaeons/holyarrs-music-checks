@@ -3,6 +3,7 @@ package musiccheck
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -86,7 +87,15 @@ func (m *MusicBrainz) get(ctx context.Context, path string, q url.Values, v any)
 	if m.Cache.Get(key, v) {
 		return nil
 	}
-	m.once.Do(func() { m.lim.interval = 1100 * time.Millisecond })
+	// One call a second is musicbrainz.org's rule. An owner's own mirror or
+	// caching proxy sets its own pace (a proxy answers a first ask slowly
+	// while it fetches, so it also gets a longer timeout).
+	custom := !IsOfficialMB(m.BaseURL)
+	m.once.Do(func() {
+		if !custom {
+			m.lim.interval = 1100 * time.Millisecond
+		}
+	})
 	base := m.BaseURL
 	if base == "" {
 		base = "https://musicbrainz.org/ws/2"
@@ -94,7 +103,11 @@ func (m *MusicBrainz) get(ctx context.Context, path string, q url.Values, v any)
 	q.Set("fmt", "json")
 	hc := m.HTTP
 	if hc == nil {
-		hc = &http.Client{Timeout: 30 * time.Second}
+		timeout := 30 * time.Second
+		if custom {
+			timeout = 90 * time.Second
+		}
+		hc = &http.Client{Timeout: timeout}
 	}
 	// MusicBrainz answers 503 when its global rate limit is hit, even for a
 	// client inside 1 req/s: back off and retry a few times before giving up.
@@ -126,6 +139,9 @@ func (m *MusicBrainz) get(ctx context.Context, path string, q url.Values, v any)
 			lastErr = fmt.Errorf("musicbrainz: HTTP %d for %s (after %d tries)", resp.StatusCode, path, try+1)
 			continue
 		}
+		if resp.StatusCode == http.StatusNotFound {
+			return fmt.Errorf("musicbrainz: HTTP 404 for %s: %w", path, errMBNotFound)
+		}
 		if resp.StatusCode != http.StatusOK {
 			return fmt.Errorf("musicbrainz: HTTP %d for %s", resp.StatusCode, path)
 		}
@@ -137,6 +153,9 @@ func (m *MusicBrainz) get(ctx context.Context, path string, q url.Values, v any)
 	}
 	return lastErr
 }
+
+// errMBNotFound: MusicBrainz answered 404 (no such entity).
+var errMBNotFound = errors.New("not found")
 
 // retryDelay is the first back-off after a 503/429; it doubles per retry.
 func (m *MusicBrainz) retryDelay() time.Duration {

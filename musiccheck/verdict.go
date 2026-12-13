@@ -41,6 +41,12 @@ type Options struct {
 	MusicBrainz  *MusicBrainz // nil = no sibling check
 	Siblings     bool
 	SiblingLimit int
+
+	// RecordingTags compares each file's MusicBrainz recording tag with
+	// the recording HolyArrs expects (library checks; not the import
+	// check). MusicBrainz, when set, tells a merged id from another
+	// recording. Skipped at LevelIntegrity.
+	RecordingTags bool
 }
 
 // FingerprintSeconds is how much audio is fingerprinted, as fpcalc does.
@@ -55,6 +61,11 @@ type Verdict struct {
 	Locate    *LocateSummary  `json:"locate,omitempty"`
 	Shape     *ShapeResult    `json:"shape,omitempty"`
 	Identity  *IdentityResult `json:"identity,omitempty"`
+	// Tags is the recording-tag check (Options.RecordingTags): a file
+	// tagged as another recording makes the album unsure, never a fail.
+	Tags *TagResult `json:"recording_tags,omitempty"`
+	// BeforeTags is the result the other checks gave, before the tags.
+	BeforeTags Status `json:"-"`
 	// Siblings is advisory and never feeds Result.
 	Siblings *SiblingResult `json:"siblings,omitempty"`
 	// OtherPressing is set by the caller when the files fail only on shape
@@ -205,12 +216,21 @@ func CheckAlbum(ctx context.Context, fsys fs.FS, loc LocateResult, album *Album,
 		v.Identity = &id
 		parts = append(parts, id.Status)
 	}
-
 	v.Score = score(loc, &v, opt)
 	v.Result = worst(parts...)
 	if v.Result == Pass && unverified == len(v.Files) && (v.Shape == nil || v.Shape.Status != Pass) && (v.Identity == nil || v.Identity.Status != Pass) {
 		v.Result = Unsure
 		v.reason("nothing could be verified")
+	}
+	v.BeforeTags = v.Result
+	if haveAlbum && opt.RecordingTags && opt.Level != LevelIntegrity {
+		var mb RecordingResolver
+		if opt.MusicBrainz != nil {
+			mb = opt.MusicBrainz // never a typed nil in the interface
+		}
+		tr := CheckAlbumRecordingTags(ctx, fsys, loc, *album, mb)
+		v.Tags = &tr
+		v.Result = worst(v.Result, tr.Status)
 	}
 	// advisory: other editions in the release group (cases 2 and 3 only:
 	// the selected release clearly passed or clearly failed)

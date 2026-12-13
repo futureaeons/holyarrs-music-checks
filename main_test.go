@@ -177,7 +177,7 @@ func TestManifestMatchesTheCode(t *testing.T) {
 		}
 	}
 	slices.Sort(keys)
-	want := []string{setAlerts, setAppKey, setUserKey, setChecks, setHours, setPerHour, setTrustTags, setGate}
+	want := []string{setAlerts, setAppKey, setUserKey, setChecks, setHours, setPerHour, setTrustTags, setGate, setMBURL}
 	slices.Sort(want)
 	if !slices.Equal(keys, want) {
 		t.Fatalf("manifest keys %v, code %v", keys, want)
@@ -362,4 +362,48 @@ func (l lockedWriter) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.w.Write(p)
+}
+
+func TestConfigMusicBrainzServer(t *testing.T) {
+	base := map[string]string{"HOLYARRS_PLUGIN_DATA": "/d", "HOLYARRS_PLUGIN_FOLDER_MUSIC": "/m"}
+	with := func(v string) config {
+		m := map[string]string{}
+		for k, x := range base {
+			m[k] = x
+		}
+		m["HOLYARRS_PLUGIN_SETTING_MUSICBRAINZ_URL"] = v
+		c, err := loadConfig(env(m))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	if c := with(""); c.mbURL != "" || len(c.warnings) != 0 {
+		t.Fatalf("default is the official server: %+v", c)
+	}
+	for in, want := range map[string]string{
+		"mb.example.lan":               "https://mb.example.lan/ws/2",
+		" https://mb.example.lan/ ":    "https://mb.example.lan/ws/2",
+		"http://mb.lan:5000":           "http://mb.lan:5000/ws/2",
+		"https://mb.example.lan/ws/2/": "https://mb.example.lan/ws/2",
+		"https://proxy.lan/mb/ws/2":    "https://proxy.lan/mb/ws/2",
+	} {
+		if c := with(in); c.mbURL != want || len(c.warnings) != 0 {
+			t.Errorf("%q -> %q (%v), want %q", in, c.mbURL, c.warnings, want)
+		}
+	}
+	for _, bad := range []string{"203.0.113.4:5011", "http://[::1]:5000", "ftp://x.lan", "https://u:pw@mb.lan", "https://mb.lan/?k=SECRETKEY", "https://"} {
+		c := with(bad)
+		if c.mbURL != "" || len(c.warnings) != 1 || !strings.Contains(c.warnings[0], "musicbrainz.org") {
+			t.Errorf("%q accepted or no warning: %+v", bad, c)
+		}
+		if strings.Contains(c.warnings[0], "SECRETKEY") || strings.Contains(c.warnings[0], "pw@") {
+			t.Errorf("warning repeats the value: %q", c.warnings[0])
+		}
+	}
+	var b bytes.Buffer
+	with("mb.example.lan").startLine(slog.New(slog.NewTextHandler(&b, nil)))
+	if !strings.Contains(b.String(), "musicbrainz=mb.example.lan") {
+		t.Fatalf("start line: %s", b.String())
+	}
 }

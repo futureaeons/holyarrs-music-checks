@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/futureaeons/holyarrs-music-checks/audit/state"
+	"github.com/futureaeons/holyarrs-music-checks/musiccheck"
 )
 
 // Problem is one kind of trouble a finding can have: the findings page
@@ -23,6 +24,7 @@ var Problems = []Problem{
 	{"length", "Wrong length", "Tracks run longer or shorter than the chosen pressing says."},
 	{"boundary", "Moved split", "Two tracks' split point moved; together they are the right length."},
 	{"recording", "Wrong recording", "AcoustID hears another recording than this track should be."},
+	{"tags", "Recording tags", "A file's MusicBrainz recording tag is missing, names another recording, or names one MusicBrainz has merged. Only read: retag the files, then Re-check."},
 	{"edition", "Other edition", "The files fit another release better than this album."},
 	{"notfound", "Files not found", "The album's folder or files could not be found in the music folders."},
 	{"unverified", "Not verified", "Nothing in the album could be checked."},
@@ -47,6 +49,7 @@ const (
 	prefShape   = "shape: "
 	prefID      = "identity: "
 	prefEdition = "edition: "
+	prefTags    = "tags: "
 	// The tail audit.Why puts after a pressing; the page's button says it.
 	choosePressing = "choose it on the album page if that is the one you have"
 )
@@ -131,17 +134,33 @@ func classify(s string) (whyPart, bool) {
 		return p, true
 	case strings.HasPrefix(s, prefEdition):
 		return whyPart{"Edition", strings.TrimPrefix(s, prefEdition), []string{"edition"}}, true
+	case strings.HasPrefix(s, prefTags):
+		return whyPart{tagsLabel, strings.TrimPrefix(s, prefTags), []string{"tags"}}, true
 	}
 	return whyPart{Label: "Note", Text: s}, false
 }
 
+// tagsLabel is the recording-tag part's label on a card.
+const tagsLabel = "Recording tags"
+
+// tagIssues says whether the album's recording tags were read and some
+// didn't match (0.18.0).
+func tagIssues(a state.Album) bool { return a.Tags != nil && a.Tags.Issues() > 0 }
+
+// tagNoteOnly: a pass listed only for its recording tags.
+func tagNoteOnly(a state.Album) bool { return a.Result == "pass" && tagIssues(a) }
+
 // ProblemsOf is a finding's problem ids, in Problems order; "other" when
-// none of the known ones fits. Nil for a pass or unknown.
+// none of the known ones fits. Nil for a pass or unknown, except a pass
+// with recording-tag issues ("tags").
 func ProblemsOf(a state.Album) []string {
+	if tagNoteOnly(a) {
+		return []string{"tags"}
+	}
 	if a.Result != "fail" && a.Result != "unsure" {
 		return nil
 	}
-	set := map[string]bool{}
+	set := map[string]bool{"tags": tagIssues(a)}
 	if a.PressingID > 0 {
 		set["pressing"] = true
 	}
@@ -169,6 +188,7 @@ const (
 	StepReplace  = "replace"  // Turn down and search (keeps the files: delete them to replace)
 	StepSource   = "source"   // HolyArrs can't replace them: fix them where they come from
 	StepRescan   = "rescan"   // Rescan and Re-check
+	StepRetag    = "retag"    // HolyArrs doesn't write tags: retag, then Re-check
 )
 
 // Steps are the next-step filters in page order.
@@ -177,6 +197,7 @@ var Steps = []Problem{
 	{StepReplace, "Turn down and search", "One press: turn the release down and search for another. Nothing is grabbed and no files are removed; to replace them, delete the bad files, Rescan and re-check, then pick a release."},
 	{StepRescan, "Rescan and re-check", "HolyArrs looks at the folder again, then the plugin checks it once the files are linked."},
 	{StepSource, "Fix at the source", "Look-only folder: HolyArrs can't replace these files."},
+	{StepRetag, "Retag the files", "Neither HolyArrs nor the plugin writes tags: retag the files (Picard), then Re-check."},
 }
 
 // StepOf is a finding's next step.
@@ -188,6 +209,16 @@ func StepOf(a state.Album) string {
 		return StepReplace
 	case a.Result == "fail" && a.LookOnly:
 		return StepSource
+	case a.TagsMade && a.Tags.FromKind == musiccheck.FromAlbum && a.Writable:
+		// recordings from another album: retagging can't fix that
+		return StepReplace
+	case a.TagsMade && a.Tags.FromKind == musiccheck.FromAlbum && a.LookOnly:
+		return StepSource
+	case a.TagsMade && a.Tags.FromKind == musiccheck.FromAlbum:
+		return StepRescan
+	case (tagNoteOnly(a) || a.TagsMade) && a.Tags.Issues() > a.Tags.Old:
+		// a tag to fix in the files; HolyArrs' own old ids want a refresh
+		return StepRetag
 	}
 	return StepRescan
 }

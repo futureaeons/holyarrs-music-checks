@@ -28,8 +28,9 @@ func albumLink(a state.Album) string {
 	return fmt.Sprintf("/library/%d/albums/%d", a.ArtistID, a.ID)
 }
 
-// findings is every fail and unsure album (give-ups left out), with the
-// counts of every result.
+// findings is every fail and unsure album, and every pass with
+// recording-tag issues (give-ups left out), with the counts of every
+// result.
 func findings(d state.Data) (out []state.Album, n map[string]int) {
 	n = map[string]int{}
 	for id, a := range d.Albums {
@@ -37,8 +38,9 @@ func findings(d state.Data) (out []state.Album, n map[string]int) {
 			continue
 		}
 		n[a.Result]++
-		if a.Result == "fail" || a.Result == "unsure" {
-			out = append(out, state.Album{ID: id, AlbumRecord: a})
+		s := state.Album{ID: id, AlbumRecord: a}
+		if a.Result == "fail" || a.Result == "unsure" || tagNoteOnly(s) {
+			out = append(out, s)
 		}
 	}
 	return out, n
@@ -60,6 +62,8 @@ func rank(a state.Album) int {
 		return 0
 	case a.Result == "unsure":
 		return 1
+	case a.Result == "pass": // listed for its tags only
+		return 3
 	}
 	return 2
 }
@@ -82,13 +86,14 @@ func Widget(d state.Data, sweepOn bool) holyarrs.Card {
 	_ = sweepOn
 	fs, n := findings(d)
 	total := n["pass"] + n["fail"] + n["unsure"] + n["unknown"]
-	if len(fs) == 0 {
+	look := n["fail"] + n["unsure"] // tag notes on a pass are the page's, not Home's
+	if look == 0 {
 		return holyarrs.Card{Title: "Music checks", Rows: []holyarrs.CardRow{{
 			Text: fmt.Sprintf("All %s checked look right", albums(total)), Link: pageLink,
 		}}}
 	}
 	rows := []holyarrs.CardRow{{
-		Text: fmt.Sprintf("%s to look at: %s unsure, %s failed", num(len(fs)), num(n["unsure"]), num(n["fail"])),
+		Text: fmt.Sprintf("%s to look at: %s unsure, %s failed", num(look), num(n["unsure"]), num(n["fail"])),
 		Sub:  fmt.Sprintf("%s checked, %s pass", albums(total), num(n["pass"])),
 		Link: pageLink,
 	}}
@@ -334,7 +339,7 @@ func pageModel(fs []state.Album, pend map[int64]string, budget int) ([]byte, int
 		}
 		return strs.id(s, jsonOf(s))
 	}
-	words := map[string]string{"fail": resultWord("fail"), "unsure": resultWord("unsure")}
+	words := map[string]string{"fail": resultWord("fail"), "unsure": resultWord("unsure"), "pass": resultWord("pass")}
 	labels := map[string]string{}
 	for _, p := range Problems {
 		labels[p.ID] = p.Label
@@ -396,8 +401,14 @@ func card(a state.Album, pending string, sid func(string) int, aid func([][]any)
 		score = sid(noScore(a.Why, exact))
 	}
 	parts := []any{}
+	tagPart := false
 	for _, p := range splitWhy(a.Why) {
 		parts = append(parts, sid(p.Label), p.Text)
+		tagPart = tagPart || p.Label == tagsLabel
+	}
+	if tagIssues(a) && !tagPart {
+		// missing, merged or unreadable tags are notes, not in the Why
+		parts = append(parts, sid(tagsLabel), a.Tags.Text())
 	}
 	var buttons [][]any
 	turnDown := false
@@ -639,7 +650,7 @@ const pageCSS = `:root{--font-ui:'Geist Variable','Geist',-apple-system,BlinkMac
 	`.clear{margin-left:8px;color:var(--text);text-decoration:underline;text-underline-offset:2px;font-weight:600}` +
 	`.list{display:flex;flex-direction:column;gap:12px}` +
 	`.row{display:grid;grid-template-columns:minmax(0,1fr) minmax(200px,280px);gap:12px 24px;padding:16px 16px 16px 19px;border-radius:16px;background:var(--surface-1);box-shadow:inset 3px 0 0 var(--wait),var(--shadow-card)}` +
-	`.row.fail{box-shadow:inset 3px 0 0 var(--fail),var(--shadow-card)}.row.actioned{box-shadow:inset 3px 0 0 var(--ok),var(--shadow-card)}.row.actioned .body{opacity:.7}` +
+	`.row.fail{box-shadow:inset 3px 0 0 var(--fail),var(--shadow-card)}.row.ok{box-shadow:inset 3px 0 0 var(--ok),var(--shadow-card)}.row.actioned{box-shadow:inset 3px 0 0 var(--ok),var(--shadow-card)}.row.actioned .body{opacity:.7}` +
 	`.head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}` +
 	`.pill{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px 0 8px;border-radius:999px;background:var(--surface-2);font:500 13px/1.35 var(--font-ui);white-space:nowrap}.pill.fail{color:var(--fail-text)}` +
 	`h3{min-width:0;font:600 16px/1.35 var(--font-ui);overflow-wrap:anywhere}.by{color:var(--text-muted);font-weight:500}` +

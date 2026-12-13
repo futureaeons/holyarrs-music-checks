@@ -282,7 +282,7 @@ function scoreRow(sc) {
 }
 function data(e, o) { for (var k in o) e.setAttribute("data-" + k, String(o[k])); return e; }
 function card(c) {
-  var res = S(c[2]), name = String(c[3]), artist = S(c[4]), tone = res === "fail" ? "fail" : "wait";
+  var res = S(c[2]), name = String(c[3]), artist = S(c[4]), tone = res === "fail" ? "fail" : res === "pass" ? "ok" : "wait";
   var sc = c[11], scored = Array.isArray(sc) && sc.length === 5, pend = S(c[15]);
   var a = data(el("article", "row " + tone + (pend ? " pending" : "")), {album: c[0], result: res, tags: S(c[5]), step: S(c[6]), when: c[7],
     name: (artist + " \u2013 " + name).toLowerCase(), score: scored ? sc[0] : -1, files: scored ? sc[1] : -1, damaged: scored ? sc[2] : 0});
@@ -374,10 +374,10 @@ var orders = {
   newest: function (a, b) { return newest(a, b); },
   artist: function (a, b) { return String(a.dataset.name).localeCompare(String(b.dataset.name)) || newest(a, b); }
 };
-function rank(r) { return (r.dataset.pending === "1" ? 3 : 0) + (r.dataset.step === "pressing" ? 0 : r.dataset.result === "unsure" ? 1 : 2); }
+function rank(r) { return (r.dataset.pending === "1" ? 4 : 0) + (r.dataset.step === "pressing" ? 0 : r.dataset.result === "unsure" ? 1 : r.dataset.result === "pass" ? 3 : 2); }
 // fig is a card's score (0-100); none (-1 or missing) sorts after every score.
 function fig(r, k) { var v = r.dataset[k]; return v === undefined || v === "" || Number(v) < 0 ? 101 : Number(v); }
-function sev(r) { return r.dataset.result === "fail" ? 0 : 1; }
+function sev(r) { return r.dataset.result === "fail" ? 0 : r.dataset.result === "pass" ? 2 : 1; }
 function newest(a, b) { return Number(b.dataset.when) - Number(a.dataset.when) || Number(a.dataset.album) - Number(b.dataset.album); }
 function sortBy(how) {
   if (!list || !orders[how]) return;

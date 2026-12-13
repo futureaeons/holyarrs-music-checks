@@ -36,6 +36,9 @@ import (
 //	                 answers, corpus/pressings.py) so the other-pressing
 //	                 check sees the albums' real pressings; without it the
 //	                 album read is a 404 and shape fails stand
+//	MCHECK_TAGS      optional "1": recording-tag check on (0.18.0), with
+//	                 MusicBrainz lookups for different ids ("offline":
+//	                 no lookups, a different id stays unconfirmed)
 //	MCHECK_WANT      optional: want.json (the files HolyArrs linked, per
 //	                 track, relative to MCHECK_ROOT): each slot then carries
 //	                 plugin_file and the file's size as HolyArrs 1.3.18+
@@ -99,12 +102,13 @@ func TestCorpusRegression(t *testing.T) {
 		RetryAfter: time.Second,
 		SweepStep:  time.Millisecond,
 		Roots:      []Root{{Name: "music", FS: os.DirFS(root)}},
-		Options:    musiccheck.Options{Level: musiccheck.LevelAll},
+		Options:    corpusOptions(os.Getenv("MCHECK_TAGS")),
 		OnVerdict: func(fd Finding) {
 			mu.Lock()
 			defer mu.Unlock()
 			_ = enc.Encode(map[string]any{"id": fd.Target.Album.ID, "artist": fd.Target.Artist, "album": fd.Target.Album.Name,
-				"verdict": fd.Verdict, "why": fd.Record.Why, "reason": fd.Record.Reason, "at_s": int(time.Since(start).Seconds())})
+				"verdict": fd.Verdict, "why": fd.Record.Why, "reason": fd.Record.Reason, "tags": fd.Record.Tags,
+				"at_s": int(time.Since(start).Seconds())})
 		},
 	}
 	r.open()
@@ -319,4 +323,18 @@ func readBaseline(t *testing.T, path string) map[int64]string {
 		out[l.ID] = l.Verdict.Result
 	}
 	return out
+}
+
+// corpusOptions: the engine options for a corpus run, the recording-tag
+// check per MCHECK_TAGS.
+func corpusOptions(tags string) musiccheck.Options {
+	o := musiccheck.Options{Level: musiccheck.LevelAll}
+	switch tags {
+	case "1":
+		o.RecordingTags = true
+		o.MusicBrainz = &musiccheck.MusicBrainz{UserAgent: "music-checks-corpus/0.18.0 ( https://github.com/futureaeons/holyarrs-music-checks )"}
+	case "offline":
+		o.RecordingTags = true
+	}
+	return o
 }

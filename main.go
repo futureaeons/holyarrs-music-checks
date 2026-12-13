@@ -40,7 +40,7 @@ import (
 )
 
 // version is the plugin's version; holyarrs-plugin.json says the same.
-const version = "0.17.0"
+const version = "0.18.1"
 
 const userAgent = "holyarrs-music-checks/" + version + " ( https://github.com/futureaeons/holyarrs-music-checks )"
 
@@ -54,6 +54,7 @@ const (
 	setAlerts    = "alerts"
 	setTrustTags = "trust_tags"
 	setGate      = "import_check"
+	setMBURL     = "musicbrainz_url"
 )
 
 // gateModes maps the "import_check" select to the gate's modes.
@@ -85,6 +86,7 @@ type config struct {
 	appKey    string
 	userKey   string
 	trustTags bool
+	mbURL     string // "" = musicbrainz.org; else a normalized base URL (mirror or caching proxy)
 	perHour   int
 	hours     audit.Window
 	alerts    bool
@@ -170,6 +172,13 @@ func loadConfig(getenv func(string) string) (config, error) {
 			c.warnings = append(c.warnings, "import_check is not one of its choices; checking and acting")
 		}
 	}
+	if v := set(setMBURL); v != "" {
+		if u, err := musiccheck.NormalizeMBURL(v); err != nil {
+			c.warnings = append(c.warnings, "musicbrainz_url is not usable ("+err.Error()+"); using musicbrainz.org")
+		} else {
+			c.mbURL = u
+		}
+	}
 	c.alerts = boolSetting(set(setAlerts), true)
 	c.trustTags = boolSetting(set(setTrustTags), false)
 	return c, nil
@@ -220,7 +229,7 @@ func (c config) startLine(log *slog.Logger) {
 		imports += " (" + strings.Join(dl, ", ") + ")"
 	}
 	log.Info("music-checks starting", "version", version, "folders", strings.Join(names, ", "), "checks", string(c.level),
-		"identity", identity, "sweep", sweep, "messages", c.alerts, "imports", imports)
+		"identity", identity, "sweep", sweep, "messages", c.alerts, "imports", imports, "musicbrainz", musiccheck.MBHostLabel(c.mbURL))
 	for _, w := range c.warnings {
 		log.Warn("setting not understood", "what", w)
 	}
@@ -299,8 +308,15 @@ func run(ctx context.Context, log *slog.Logger, getenv func(string) string, stdi
 			}
 			return a.Recheck(id)
 		}})
+	// Library checks also compare recording tags (0.18.0); MusicBrainz says
+	// whether a different id was merged. The import check doesn't.
+	auditOpts := cfg.engine(cache)
+	auditOpts.RecordingTags = true
+	auditOpts.MusicBrainz = &musiccheck.MusicBrainz{BaseURL: cfg.mbURL, UserAgent: userAgent, Cache: cache}
 	a = audit.New(st, c, audit.Config{Settle: testSettle, SweepPerHour: cfg.perHour, SweepHours: cfg.hours, Roots: roots,
-		Options: cfg.engine(cache), Engine: engine, OnVerdict: func(audit.Finding) { rep.Changed() }, Record: newRecorder(cfg.data, log).record, Log: log.With("part", "audit")})
+		Options: auditOpts, Engine: engine, OnVerdict: func(audit.Finding) { rep.Changed() },
+		TagPass: true, OnTags: func(int64) { rep.Changed() },
+		Record: newRecorder(cfg.data, log).record, Log: log.With("part", "audit")})
 	g := gate.New(st, c, gate.Config{Mode: cfg.gate, Roots: dlRoots, Options: cfg.engine(cache), Engine: engine, Lookup: true,
 		OnAnswer: func(state.GateRecord) { rep.Changed() }, Log: log.With("part", "gate")})
 

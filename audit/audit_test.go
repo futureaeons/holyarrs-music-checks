@@ -237,7 +237,10 @@ func TestImportChecksOnceAfterSettle(t *testing.T) {
 }
 
 func TestByHandEventsBecomeOneCheck(t *testing.T) {
-	const settle = 100 * time.Millisecond
+	// Wide margins: a sleep that overshoots under CPU load must not outrun
+	// the settle delay (gap 150 ms vs settle 300 ms; a 100/70 pair failed
+	// at 6 busy cores).
+	const settle = 300 * time.Millisecond
 	r := newRig(t, Config{Settle: settle})
 	r.start()
 	b, _ := os.ReadFile(filepath.Join(eventsDir, "by_hand.jsonl"))
@@ -249,9 +252,12 @@ func TestByHandEventsBecomeOneCheck(t *testing.T) {
 		if len(bytes.TrimSpace(l)) == 0 {
 			continue
 		}
-		r.feedBytes(l)
+		// Stamp before feeding: under load feedBytes can return after the
+		// settle timer has already fired, which made a late stamp look like
+		// a check that ran before the last event.
 		last = time.Now()
-		time.Sleep(70 * time.Millisecond)
+		r.feedBytes(l)
+		time.Sleep(150 * time.Millisecond)
 	}
 	got := r.quiet()
 	if len(got) != 1 || got[0] != (check{9001, state.ReasonByHand}) {

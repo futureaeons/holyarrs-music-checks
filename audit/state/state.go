@@ -135,6 +135,14 @@ type AlbumRecord struct {
 	// Checker is the checker revision that gave this verdict (see
 	// audit.CheckerRev); 0 for verdicts from before 0.16.2.
 	Checker int `json:"checker,omitempty"`
+	// Tags counts the files' MusicBrainz recording tags against the
+	// recordings HolyArrs expects (0.18.0); nil when they were never read
+	// (a verdict from before, or the check level was "Files only").
+	Tags *musiccheck.TagSummary `json:"tags,omitempty"`
+	// TagsMade: the tags alone turned a pass unsure (a file tagged as
+	// another recording), so a later read that clears them gives the pass
+	// back.
+	TagsMade bool `json:"tags_made,omitempty"`
 }
 
 // Sweep is the slow pass over the whole library.
@@ -601,6 +609,44 @@ func (s *Store) Checked(albumID int64, filesKey string) (AlbumRecord, bool) {
 	defer s.mu.Unlock()
 	r, ok := s.d.Albums[albumID]
 	return r, ok && filesKey != "" && r.FilesKey == filesKey
+}
+
+// Album is one album's record.
+func (s *Store) Album(id int64) (AlbumRecord, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.d.Albums[id]
+	return r, ok
+}
+
+// PutAlbum writes an album's record as it is, as an earlier run left it
+// (tests).
+func (s *Store) PutAlbum(id int64, rec AlbumRecord) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.d.Albums[id] = rec
+	return s.saveLocked()
+}
+
+// SetTags stores the recording tags read for an album outside a check (the
+// tag pass), with the result and Why they leave, while its files are still
+// the ones its verdict is about (filesKey). Checks and CheckedAt stay: it
+// is not a check. ok is false when the files changed or the album has no
+// record. A pressing the tags show the files are (press, nil for none) is
+// stored for the page to offer, unless one is offered already.
+func (s *Store) SetTags(id int64, filesKey string, tags *musiccheck.TagSummary, made bool, result, why string, press *musiccheck.PressingFit) (ok bool, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, had := s.d.Albums[id]
+	if !had || filesKey == "" || r.FilesKey != filesKey {
+		return false, nil
+	}
+	r.Tags, r.TagsMade, r.Result, r.Why = tags, made, result, why
+	if press != nil && press.ID > 0 && r.PressingID == 0 {
+		r.PressingID, r.PressingLabel = press.ID, press.Label
+	}
+	s.d.Albums[id] = r
+	return true, s.saveLocked()
 }
 
 // Finish records the running check's verdict, clears Current and, for a

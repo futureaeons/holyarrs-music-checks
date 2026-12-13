@@ -229,7 +229,7 @@ func (r *Reporter) summary(ctx context.Context, now time.Time) {
 	if !r.cfg.SweepOn {
 		sw = state.Sweep{} // no progress line for a sweep that is off
 	}
-	subject, text := SummaryMessage(rows, sw, since)
+	subject, text := SummaryMessageTags(rows, sw, since, TagTotals(d))
 	r.send(ctx, now, subject, text, nil, true)
 }
 
