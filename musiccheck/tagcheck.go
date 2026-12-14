@@ -101,7 +101,9 @@ func (s TagSummary) Issues() int {
 
 // Text is the summary in one line ("" when every tag matched): different
 // first, then merged, HolyArrs-side merges, missing, unreadable. The first
-// part says out of how many tracks.
+// part says out of how many tracks. It goes into a result's Why, whose
+// parts are joined by "; ", so a release title carrying that is spelled
+// with ", " (whySafe).
 func (s TagSummary) Text() string {
 	var parts []string
 	lead := func(n int) string {
@@ -113,13 +115,13 @@ func (s TagSummary) Text() string {
 	if n := s.Different; n > 0 {
 		p := lead(n) + " " + verb(n, "is", "are") + " tagged as another recording"
 		if s.First != "" {
-			p += " (" + s.First + ")"
+			p += " (" + whySafe(s.First) + ")"
 		}
 		if s.Unconfirmed > 0 {
 			p += fmt.Sprintf(" (MusicBrainz not reached for %d)", s.Unconfirmed)
 		}
 		if s.From != "" {
-			p += ", from " + s.From
+			p += ", from " + whySafe(s.From)
 			switch s.FromKind {
 			case FromAlbum:
 				p += ": another album"
@@ -150,6 +152,9 @@ func (s TagSummary) Text() string {
 	return strings.Join(parts, ", ")
 }
 
+// whySafe keeps the Why separator out of a name.
+func whySafe(s string) string { return strings.ReplaceAll(s, "; ", ", ") }
+
 // TagResult is the album's recording-tag outcome.
 type TagResult struct {
 	// Status: unsure when a file is tagged as another recording; pass when
@@ -159,6 +164,8 @@ type TagResult struct {
 	Tracks  []TagTrack `json:"tracks,omitempty"` // the tracks that didn't match
 	Summary TagSummary `json:"summary"`
 	findings
+	// mbDown: a lookup failed without an answer; nameFrom doesn't ask.
+	mbDown bool
 }
 
 // RecordingResolver says which recording an id stands for now (MusicBrainz
@@ -292,8 +299,9 @@ func PressingLabel(title, date, country string, formats []string) string {
 // nameFrom fills the summary's From fields: the release named by the
 // release tags of most different files (ties: the lower id). Files
 // swapped within the album, files tagged with this very release and junk
-// release tags don't count. Lookup failures leave the name out; nothing
-// else changes.
+// release tags don't count. Lookup failures leave the name out, and so does
+// MusicBrainz being down for the recording lookups (no release lookup is
+// tried); nothing else changes.
 func nameFrom(ctx context.Context, res *TagResult, album Album, mb RecordingResolver) {
 	count := map[string]int{}
 	for _, tt := range res.Tracks {
@@ -319,7 +327,7 @@ func nameFrom(ctx context.Context, res *TagResult, album Album, mb RecordingReso
 	s := &res.Summary
 	s.FromRelease, s.FromTracks = ids[0], count[ids[0]]
 	n, ok := mb.(ReleaseNamer)
-	if !ok || mb == nil {
+	if !ok || mb == nil || res.mbDown {
 		return
 	}
 	rel, err := n.ReleaseOf(ctx, s.FromRelease)
@@ -376,13 +384,24 @@ func checkRecordingTags(ctx context.Context, fsys fs.FS, loc LocateResult, relea
 		}
 	}
 	nowOf := map[string]string{} // resolver answers, once per id per album
+	// down is the first failed lookup that wasn't an answer: MusicBrainz
+	// (or the mirror) can't be reached, so the rest of the album isn't
+	// asked either (each would wait on its own timeout and retries). Those
+	// tracks are unconfirmed, and the tag pass reads them again later.
+	var down error
 	resolve := func(id string) (string, error) {
 		k := strings.ToLower(id)
 		if v, ok := nowOf[k]; ok {
 			return v, nil
 		}
+		if down != nil {
+			return "", down
+		}
 		v, err := mb.RecordingNow(ctx, id)
 		if err != nil {
+			if !errors.Is(err, ErrNoRecording) {
+				down = err
+			}
 			return "", err
 		}
 		nowOf[k] = strings.ToLower(v)
@@ -461,6 +480,7 @@ func checkRecordingTags(ctx context.Context, fsys fs.FS, loc LocateResult, relea
 		}
 		res.Tracks = append(res.Tracks, tt)
 	}
+	res.mbDown = down != nil
 	return res
 }
 

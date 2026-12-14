@@ -43,8 +43,9 @@ const pressingLabelMax = 120
 //     it, rescans so HolyArrs links the files to it, and re-checks once they
 //     are linked. Turning the release down or searching would replace files
 //     that are fine.
-//   - Any other fail, when HolyArrs may replace the files (the folder isn't
-//     look-only): one press turns the grabbed release down and searches for
+//   - Any other finding whose next step is Turn down and search (StepOf: a
+//     fail, or recordings from another album, when HolyArrs may replace the
+//     files): one press turns the grabbed release down and searches for
 //     another (no grab: the owner picks). It removes no files and a new
 //     release only fills tracks with no file, so the note under the buttons
 //     says to delete the bad files, rescan, then pick a release.
@@ -59,7 +60,7 @@ func Recommend(a state.Album) []Action {
 	switch {
 	case a.PressingID > 0:
 		out = append(out, Action{Kind: ActPressing, Label: "Use pressing: " + clip(a.PressingLabel, pressingLabelMax), Confirm: true})
-	case a.Result == "fail" && a.Writable:
+	case StepOf(a) == StepReplace:
 		out = append(out, Action{Kind: ActTurnDown, Label: "Turn down and search", Confirm: true})
 	}
 	return append(out,
@@ -72,20 +73,23 @@ func Recommend(a state.Album) []Action {
 // deleting them.
 const turnDownNote = "Turn down and search keeps your files and grabs nothing. To replace them: delete them, Rescan and re-check, then pick a release (HolyArrs only fills tracks with no file)."
 
-// Advice is a note shown under the buttons, "" for none: a fail HolyArrs
-// can't fix itself because it may not replace the files, or what the Turn
-// down and search button will and won't do.
+// Advice is a note shown under the buttons, "" for none: what the Turn down
+// and search button will and won't do, or, for files that want replacing
+// (a fail, or recordings from another album), why HolyArrs can't do it.
 func Advice(a state.Album) string {
-	if a.Result != "fail" || a.PressingID > 0 {
+	if a.PressingID > 0 {
 		return ""
 	}
-	switch {
-	case a.Writable:
+	switch StepOf(a) {
+	case StepReplace:
 		return turnDownNote
-	case !a.LookOnly:
+	case StepSource:
+		return "HolyArrs can't replace these files (look-only folder): fix them where they come from, then Rescan and Re-check."
+	}
+	if a.Result == "fail" || otherAlbum(a) {
 		return "The folder wasn't checked when this result was recorded: Re-check to find out whether HolyArrs can replace these files."
 	}
-	return "HolyArrs can't replace these files (look-only folder): fix them where they come from, then Rescan and Re-check."
+	return ""
 }
 
 // folderNote is what the card's meta line says about the folder: nothing

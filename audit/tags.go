@@ -285,6 +285,18 @@ func tagsMade(v musiccheck.Verdict, note string) bool {
 // tagPrefix starts the tag check's part of a Why.
 const tagPrefix = "tags: "
 
+// checkPart says a piece of a Why starts a check's part (Why builds them;
+// the tag part never comes before the identity part, so its notes needn't
+// be told apart from a tail).
+func checkPart(p string) bool {
+	for _, pre := range []string{"files", "shape: ", "identity", "edition: ", tagPrefix} {
+		if strings.HasPrefix(p, pre) {
+			return true
+		}
+	}
+	return false
+}
+
 // tagMerge is the result and Why an album has once its tags are read
 // outside a check: the old tag part of the Why is replaced, a file tagged
 // as another recording turns a pass unsure, and a pass that only the tags
@@ -296,8 +308,16 @@ func tagMerge(result, why string, made bool, tr *musiccheck.TagResult) (string, 
 		base = string(musiccheck.Pass)
 	}
 	var keep []string
+	inTags := false
 	for _, p := range strings.Split(why, "; ") {
-		if p != "" && !strings.HasPrefix(p, tagPrefix) {
+		switch {
+		case strings.HasPrefix(p, tagPrefix):
+			inTags = true
+		case inTags && !checkPart(p):
+			// the rest of a tag part whose release title held "; "
+			// (stored by 0.18.0/0.18.1)
+		case p != "":
+			inTags = false
 			keep = append(keep, p)
 		}
 	}

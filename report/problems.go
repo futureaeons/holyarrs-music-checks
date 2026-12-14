@@ -200,6 +200,12 @@ var Steps = []Problem{
 	{StepRetag, "Retag the files", "Neither HolyArrs nor the plugin writes tags: retag the files (Picard), then Re-check."},
 }
 
+// otherAlbum says the tags alone made the album unsure and they name
+// recordings from another album: the files want replacing, not retagging.
+func otherAlbum(a state.Album) bool {
+	return a.TagsMade && a.Tags != nil && a.Tags.FromKind == musiccheck.FromAlbum
+}
+
 // StepOf is a finding's next step.
 func StepOf(a state.Album) string {
 	switch {
@@ -209,12 +215,12 @@ func StepOf(a state.Album) string {
 		return StepReplace
 	case a.Result == "fail" && a.LookOnly:
 		return StepSource
-	case a.TagsMade && a.Tags.FromKind == musiccheck.FromAlbum && a.Writable:
+	case otherAlbum(a) && a.Writable:
 		// recordings from another album: retagging can't fix that
 		return StepReplace
-	case a.TagsMade && a.Tags.FromKind == musiccheck.FromAlbum && a.LookOnly:
+	case otherAlbum(a) && a.LookOnly:
 		return StepSource
-	case a.TagsMade && a.Tags.FromKind == musiccheck.FromAlbum:
+	case otherAlbum(a):
 		return StepRescan
 	case (tagNoteOnly(a) || a.TagsMade) && a.Tags.Issues() > a.Tags.Old:
 		// a tag to fix in the files; HolyArrs' own old ids want a refresh
