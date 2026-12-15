@@ -229,6 +229,15 @@ function grabbed(d) {
 function show(st, x) { st.textContent = x.text; st.className = "st " + (x.ok ? "ok" : "err"); }
 function step(st, text) { st.textContent = text; st.className = "st"; }
 function busy(b, st, text) { b.disabled = true; st.textContent = text; st.className = "st"; }
+// back re-enables a button after its call. A disabled button loses the
+// keyboard focus to the body, so had (it was focused when pressed) gives it
+// back, unless the focus has moved somewhere else meanwhile.
+function back(b, had) {
+  b.disabled = false;
+  if (!had || !b.focus) return;
+  var a = document.activeElement;
+  if (!a || a === document.body) b.focus();
+}
 function disarm(b) {
   if (b.dataset.armed !== "1") return;
   b.dataset.armed = "";
@@ -419,16 +428,17 @@ document.addEventListener("click", function (e) {
   if (!b || b.disabled || !run[b.dataset.act]) return;
   var cell = b.closest(".act"), st = cell.querySelector(".st"), d = cell.dataset, act = b.dataset.act;
   var armed = b.dataset.armed === "1" && Date.now() < Number(b.dataset.until);
+  var had = document.activeElement === b;
   if (b.dataset.confirm === "1" && !armed) {
     if (act !== "turndown") { arm(b, st, "Confirm: " + b.textContent, hints[act]); return; }
     busy(b, st, "looking up the release HolyArrs grabbed");
     grabbed(d).then(function (x) {
       if (!x.ok) {
         show(st, x);
-        if (x.done) b.classList.add("done"); else b.disabled = false;
+        if (x.done) b.classList.add("done"); else back(b, had);
         return;
       }
-      b.disabled = false;
+      back(b, had);
       b.dataset.release = String(x.id);
       arm(b, st, "Confirm: turn down " + x.name, "press again: turns it down and searches, nothing is grabbed, your files stay");
     });
@@ -440,7 +450,7 @@ document.addEventListener("click", function (e) {
   run[act](d, b, st).then(function (x) {
     inflight--;
     show(st, x);
-    if (!x.ok && !x.done) { b.disabled = false; return; }
+    if (!x.ok && !x.done) { back(b, had); return; }
     b.classList.add("done");
     var row = b.closest(".row"), held = b.closest(".gi");
     if (row) row.classList.add("actioned");

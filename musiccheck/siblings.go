@@ -139,8 +139,11 @@ func (m *MusicBrainz) get(ctx context.Context, path string, q url.Values, v any)
 			lastErr = fmt.Errorf("musicbrainz: HTTP %d for %s (after %d tries)", resp.StatusCode, path, try+1)
 			continue
 		}
-		if resp.StatusCode == http.StatusNotFound {
-			return fmt.Errorf("musicbrainz: HTTP 404 for %s: %w", path, errMBNotFound)
+		// 404 is no such entity. 400 ("Invalid mbid.") is MusicBrainz
+		// refusing an id it won't take, such as the all-zero one: also an
+		// answer, never an outage.
+		if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusBadRequest {
+			return fmt.Errorf("musicbrainz: HTTP %d for %s: %w", resp.StatusCode, path, errMBNotFound)
 		}
 		if resp.StatusCode != http.StatusOK {
 			return fmt.Errorf("musicbrainz: HTTP %d for %s", resp.StatusCode, path)
@@ -154,7 +157,8 @@ func (m *MusicBrainz) get(ctx context.Context, path string, q url.Values, v any)
 	return lastErr
 }
 
-// errMBNotFound: MusicBrainz answered 404 (no such entity).
+// errMBNotFound: MusicBrainz answered 404 (no such entity) or 400 (an id
+// it won't take).
 var errMBNotFound = errors.New("not found")
 
 // retryDelay is the first back-off after a 503/429; it doubles per retry.

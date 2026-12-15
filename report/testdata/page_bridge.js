@@ -15,6 +15,9 @@ const html = fs.readFileSync(process.argv[2], "utf8");
 const VOID = new Set(["meta", "br", "img", "input", "link", "hr"]);
 const RAW = new Set(["script", "style"]);
 const ENT = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+// FOCUS: the focused element of the page being run (null = the body). As in
+// a browser, disabling the focused element drops focus to the body.
+const FOCUS = { active: null };
 function decode(s) {
   return s.replace(/&(#\d+|#x[0-9a-f]+|amp|lt|gt|quot|apos);/gi, (m, e) => {
     e = e.toLowerCase();
@@ -45,6 +48,12 @@ class El {
     }
   }
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+  get disabled() { return !!this._disabled; }
+  set disabled(v) {
+    this._disabled = !!v;
+    if (this._disabled && FOCUS.active === this) FOCUS.active = null;
+  }
+  focus() { if (!this._disabled && !this.hidden) FOCUS.active = this; }
   setAttribute(k, v) {
     v = String(v);
     this.attrs[k] = v;
@@ -131,6 +140,7 @@ function parse(src) {
 function load(hash = "", now = 1_000_000, src = html) {
   const { root, scripts } = parse(src);
   if (scripts.length !== 1) throw new Error("want 1 script, got " + scripts.length);
+  FOCUS.active = null;
   const env = { now, timers: [], posted: [], images: [], listeners: { window: {}, document: {} }, root, reloads: [], scrolled: null };
   const location = { hash, reload() { env.reloads.push(location.hash); } };
   const parent = {
@@ -145,7 +155,7 @@ function load(hash = "", now = 1_000_000, src = html) {
   const ctx = {
     window: { parent, addEventListener: on("window"), location, scrollY: 0, scrollTo: (x, y) => { env.scrolled = y; } },
     location,
-    document: { addEventListener: on("document"), querySelectorAll: (s) => root.querySelectorAll(s), querySelector: (s) => root.querySelector(s), createElement: (t) => new El(String(t).toLowerCase(), {}, null), createTextNode: (s) => { const e = new El("#text", {}, null); e.text = String(s); return e; } },
+    document: { addEventListener: on("document"), body: root, get activeElement() { return FOCUS.active || root; }, querySelectorAll: (s) => root.querySelectorAll(s), querySelector: (s) => root.querySelector(s), createElement: (t) => new El(String(t).toLowerCase(), {}, null), createTextNode: (s) => { const e = new El("#text", {}, null); e.text = String(s); return e; } },
     Image: Img,
     setTimeout: (f, ms) => { env.timers.push({ f, at: env.now + ms }); return env.timers.length; },
     clearTimeout: (id) => { if (env.timers[id - 1]) env.timers[id - 1].f = null; },
@@ -154,6 +164,7 @@ function load(hash = "", now = 1_000_000, src = html) {
   };
   vm.createContext(ctx);
   vm.runInContext(scripts[0], ctx);
+  env.doc = ctx.document;
   env.click = (b) => { for (const f of env.listeners.document.click || []) f({ target: b }); };
   env.fire = (type, target, extra = {}) => { for (const f of env.listeners.document[type] || []) f(Object.assign({ target, preventDefault() {} }, extra)); };
   env.q = root.querySelector(".q");
@@ -409,6 +420,54 @@ const scenarios = {
     p.reply(500, { error: "boom" });
     await flush();
     check(p.st(1).textContent === "boom", "500 " + p.st(1).textContent);
+  },
+  async "keyboard: a button that comes back after its call keeps the focus"() {
+    const p = load();
+    const focused = () => p.root.querySelectorAll("button").includes(p.doc.activeElement) ? p.doc.activeElement : null;
+    // Turn down and search: the lookup disables it, the confirm press needs it back
+    const b = p.btn(1, "turndown");
+    b.focus();
+    p.click(b);
+    check(b.disabled && focused() === null, "busy while looking up");
+    p.reply(200, { releases: [{ id: 8, state: "chosen", name: "rel" }], total: 1 });
+    await flush();
+    check(/^Confirm/.test(b.textContent) && p.doc.activeElement === b, "armed but focus lost: " + (focused() && focused().dataset.act));
+    // the confirm press fails: back again, focused
+    p.click(b);
+    p.reply(500, { error: "boom" });
+    await flush();
+    check(!b.disabled && p.doc.activeElement === b, "after a failed confirm press");
+    // the lookup finds nothing to turn down: back, focused
+    const p2 = load();
+    const b2 = p2.btn(1, "turndown");
+    b2.focus();
+    p2.click(b2);
+    p2.reply(200, { releases: [], total: 0 });
+    await flush();
+    check(!b2.disabled && p2.doc.activeElement === b2, "after no grabbed release");
+    // a refused one-press button (rescan): back, focused
+    const r = p2.btn(1, "rescan");
+    r.focus();
+    p2.click(r);
+    p2.reply(429, null);
+    await flush();
+    check(!r.disabled && p2.doc.activeElement === r, "after a refused rescan");
+    // focus moved elsewhere while the call ran: not taken back
+    const p3 = load();
+    const b3 = p3.btn(1, "turndown");
+    b3.focus();
+    p3.click(b3);
+    p3.q.focus();
+    p3.reply(200, { releases: [{ id: 8, state: "chosen", name: "rel" }], total: 1 });
+    await flush();
+    check(p3.doc.activeElement === p3.q, "focus taken from the search box");
+    // pressed by mouse with no focus on it: none given
+    const p4 = load();
+    const b4 = p4.btn(1, "turndown");
+    p4.click(b4);
+    p4.reply(200, { releases: [{ id: 8, state: "chosen", name: "rel" }], total: 1 });
+    await flush();
+    check(p4.doc.activeElement === p4.root, "focus given to an unfocused button");
   },
   async "re-check: image request to the plugin, no bridge call"() {
     const p = load();

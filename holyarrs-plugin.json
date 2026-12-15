@@ -1,7 +1,7 @@
 {
   "id": "music-checks",
   "name": "Music Checks",
-  "version": "0.18.2",
+  "version": "0.18.3",
   "whats_new": "Recording tags: each file's MusicBrainz recording ID is checked against HolyArrs. Missing, merged and other IDs are listed on the Music checks page with the release they come from; another recording makes an album unsure, and files that are all another pressing offer it. New host: musicbrainz.org",
   "author": "futureaeons",
   "description": "Checks your music: files play to the end, track count and lengths match the album, recording tags agree, optional AcoustID. Can stop bad downloads at import.",
